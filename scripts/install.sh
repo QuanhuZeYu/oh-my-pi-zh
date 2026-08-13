@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-# OMP Coding Agent Installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/can1357/oh-my-pi/main/scripts/install.sh | sh
+# OMP-ZH Coding Agent Installer
+# Usage: curl -fsSL https://raw.githubusercontent.com/QuanhuZeYu/oh-my-pi-zh/main/scripts/install.sh | sh
 #
 # Options:
 #   --source       Install via bun (installs bun if needed)
@@ -10,8 +10,7 @@ set -e
 #   --ref <ref>    Install specific tag/commit/branch
 #   -r <ref>       Shorthand for --ref
 
-REPO="can1357/oh-my-pi"
-PACKAGE="@oh-my-pi/pi-coding-agent"
+REPO="QuanhuZeYu/oh-my-pi-zh"
 INSTALL_DIR="${PI_INSTALL_DIR:-$HOME/.local/bin}"
 MIN_BUN_VERSION="1.3.14"
 
@@ -171,48 +170,237 @@ has_git_lfs() {
     command -v git-lfs >/dev/null 2>&1
 }
 
-# Install via bun
-install_via_bun() {
-    echo "Installing via bun..."
-    if [ -n "$REF" ]; then
-        if ! has_git; then
-            echo "git is required for --ref when installing from source"
-            exit 1
+# --- Strict release metadata handling ---
+# Release metadata is read with a real structured JSON parser: python3,
+# python, node, or bun (the first one that actually works), in that order. jq
+# is never required, and the GitHub REST "pretty" line layout is not relied on
+# (compact JSON parses identically). If no parser is available the installer
+# fails with a clear message instead of falling back to text heuristics that
+# could bind the wrong digest or download URL.
+
+JSON_PARSER=""
+
+# Probe one candidate parser: it must accept JSON on stdin and exit 0.
+probe_json_parser() {
+    case "$1" in
+        python3|python)
+            "$1" -c 'import json,sys;json.load(sys.stdin)' 2>/dev/null
+            ;;
+        node|bun)
+            "$1" -e 'const fs=require("fs");JSON.parse(fs.readFileSync(0,"utf8"))' 2>/dev/null
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+json_parser_path() {
+    for candidate in python3 python node bun; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            if printf '{}' | probe_json_parser "$candidate"; then
+                printf '%s' "$candidate"
+                return 0
+            fi
         fi
+    done
+    return 1
+}
 
-        TMP_DIR="$(mktemp -d)"
-        trap 'rm -rf "$TMP_DIR"' EXIT
-
-        if git clone --depth 1 --branch "$REF" "https://github.com/${REPO}.git" "$TMP_DIR" >/dev/null 2>&1; then
-            :
-        else
-            git clone "https://github.com/${REPO}.git" "$TMP_DIR"
-            (cd "$TMP_DIR" && git checkout "$REF")
-        fi
-
-        # Pull LFS files
-        if has_git_lfs; then
-            (cd "$TMP_DIR" && git lfs pull)
-        fi
-
-        if [ ! -d "$TMP_DIR/packages/coding-agent" ]; then
-            echo "Expected package at ${TMP_DIR}/packages/coding-agent"
-            exit 1
-        fi
-
-        bun install -g "$TMP_DIR/packages/coding-agent" || {
-            echo "Failed to install from source"
-            exit 1
-        }
-    else
-        bun install -g "$PACKAGE" || {
-            echo "Failed to install $PACKAGE"
+require_json_parser() {
+    if [ -z "$JSON_PARSER" ]; then
+        JSON_PARSER="$(json_parser_path)" || {
+            echo "No JSON parser available. omp-zh needs python3, python, node, or bun"
+            echo "to read GitHub release metadata; install one and re-run the installer."
             exit 1
         }
     fi
+}
+
+# Run a query against JSON on stdin. $1 is the python source, $2 the JS source
+# (node and bun), $3 an optional single positional argument. Query scripts
+# must print nothing and exit non-zero when they cannot produce a strict
+# answer, so the caller can distinguish missing/duplicate/malformed.
+json_eval() {
+    case "$JSON_PARSER" in
+        python3|python)
+            "$JSON_PARSER" -c "$1" "$3"
+            ;;
+        node|bun)
+            "$JSON_PARSER" -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync(0,'utf8'));$2" "$3"
+            ;;
+        *)
+            echo "No JSON parser available" >&2
+            exit 1
+            ;;
+    esac
+}
+
+# Print the release `tag_name` (strict: the field must exist).
+JSON_QUERY_TAG_PY='import json,sys;print(json.load(sys.stdin)["tag_name"])'
+JSON_QUERY_TAG_JS='console.log(j.tag_name)'
+
+# Select the unique asset whose `name` equals the argument (case-sensitive),
+# then print two lines: browser_download_url, and the validated
+# `sha256:<64 lowercase hex>` digest (empty when absent). Exit codes:
+# 2 = no such asset, 3 = duplicate names, 4 = digest present but malformed,
+# 5 = browser_download_url missing/empty/non-string (never prints a bare
+# `None`/`undefined` token that could be handed to curl).
+JSON_QUERY_ASSET_PY='import json,sys,re
+j=json.load(sys.stdin)
+m=[a for a in j.get("assets") or [] if a.get("name")==sys.argv[1]]
+if len(m)!=1: sys.exit(2 if not m else 3)
+a=m[0]
+u=a.get("browser_download_url")
+if not isinstance(u,str) or not u: sys.exit(5)
+d=a.get("digest")
+if d is not None:
+    x=re.fullmatch(r"sha256:([0-9a-f]{64})",str(d))
+    if not x: sys.exit(4)
+    print(u);print(x.group(1))
+else:
+    print(u);print("")'
+JSON_QUERY_ASSET_JS='const m=(j.assets||[]).filter(a=>a.name===process.argv[1]);
+if(m.length!==1)process.exit(m.length===0?2:3);
+const a=m[0];
+const u=a.browser_download_url;
+if(typeof u!=="string"||u==="")process.exit(5);
+if(a.digest!==null&&a.digest!==undefined){const x=/^sha256:([0-9a-f]{64})$/.exec(String(a.digest));if(!x)process.exit(4);console.log(u);console.log(x[1]);}
+else{console.log(u);console.log("");}'
+
+# Print the unique SHA256SUMS.txt asset's browser_download_url. Exit codes:
+# 2 = no such asset, 3 = duplicate names, 5 = browser_download_url
+# missing/empty/non-string.
+JSON_QUERY_SUMS_PY='import json,sys
+j=json.load(sys.stdin)
+m=[a for a in j.get("assets") or [] if a.get("name")=="SHA256SUMS.txt"]
+if len(m)!=1: sys.exit(2 if not m else 3)
+u=m[0].get("browser_download_url")
+if not isinstance(u,str) or not u: sys.exit(5)
+print(u)'
+JSON_QUERY_SUMS_JS='const m=(j.assets||[]).filter(a=>a.name==="SHA256SUMS.txt");
+if(m.length!==1)process.exit(m.length===0?2:3);
+const u=m[0].browser_download_url;
+if(typeof u!=="string"||u==="")process.exit(5);
+console.log(u);'
+
+# SHA-256 of a file via sha256sum, shasum, or openssl; empty on failure.
+file_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" 2>/dev/null | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" 2>/dev/null | awk '{print $1}'
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$1" 2>/dev/null | sed -E 's/.*=[[:space:]]*//'
+    fi
+}
+
+# Create a unique temp file inside $INSTALL_DIR so the final `mv -f` stays on
+# the same filesystem and is atomic.
+make_install_temp() {
+    if command -v mktemp >/dev/null 2>&1; then
+        mktemp "$INSTALL_DIR/$1.XXXXXX" 2>/dev/null
+    else
+        printf '%s/%s.tmp.%s\n' "$INSTALL_DIR" "$1" "$$"
+    fi
+}
+
+# Install via bun
+install_via_bun() {
+    echo "Installing via bun..."
+    if ! has_git; then
+        echo "git is required when installing omp-zh from source"
+        exit 1
+    fi
+
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+
+    if [ -n "$REF" ]; then
+        # A shallow `--branch` clone only works for tags/branches; fall back to
+        # a full clone plus checkout for commit refs. Both steps must succeed —
+        # a silently wrong checkout would install the wrong revision.
+        if ! git clone --depth 1 --branch "$REF" "https://github.com/${REPO}.git" "$TMP_DIR" >/dev/null 2>&1; then
+            if ! git clone "https://github.com/${REPO}.git" "$TMP_DIR"; then
+                echo "Failed to clone ${REPO} (network or repository unavailable)"
+                exit 1
+            fi
+            if ! (cd "$TMP_DIR" && git checkout "$REF"); then
+                echo "Could not find ref ${REF} in ${REPO} (git clone --branch and git checkout both failed)"
+                exit 1
+            fi
+        fi
+    else
+        if ! git clone --depth 1 "https://github.com/${REPO}.git" "$TMP_DIR"; then
+            echo "Failed to clone ${REPO} (network or repository unavailable)"
+            exit 1
+        fi
+    fi
+
+    # Pull LFS files
+    if has_git_lfs; then
+        if ! (cd "$TMP_DIR" && git lfs pull); then
+            echo "Failed to pull LFS files in ${TMP_DIR}"
+            exit 1
+        fi
+    fi
+
+    if [ ! -d "$TMP_DIR/packages/coding-agent" ]; then
+        echo "Expected package at ${TMP_DIR}/packages/coding-agent"
+        exit 1
+    fi
+
+    (cd "$TMP_DIR" && bun install --frozen-lockfile && bun run build:native && bun --cwd=packages/coding-agent run build) || {
+        echo "Failed to build omp-zh from source"
+        exit 1
+    }
+
+    BUILT_BINARY="$TMP_DIR/packages/coding-agent/dist/omp-zh"
+    if [ ! -f "$BUILT_BINARY" ]; then
+        echo "Build did not produce ${BUILT_BINARY}"
+        exit 1
+    fi
+
+    # Copy the fresh build to a unique temp sibling of the final binary, verify
+    # it can actually start, and only then atomically replace the target so a
+    # broken build never clobbers the previous installation.
+    mkdir -p "$INSTALL_DIR" || {
+        echo "Failed to create ${INSTALL_DIR}"
+        exit 1
+    }
+    TMP_BIN="$(make_install_temp omp-zh)" || {
+        echo "Failed to create a temp file in ${INSTALL_DIR}"
+        exit 1
+    }
+    trap 'rm -rf "$TMP_DIR"; rm -f "$TMP_BIN"' EXIT
+
+    if ! cp "$BUILT_BINARY" "$TMP_BIN"; then
+        echo "Failed to copy the built binary to ${TMP_BIN}"
+        exit 1
+    fi
+    # The temp file starts 0700 (mktemp); give the installed binary the same
+    # 0755 permissions the build produced.
+    chmod 755 "$TMP_BIN" || {
+        echo "Failed to mark ${TMP_BIN} executable"
+        exit 1
+    }
+
+    if ! SMOKE_OUTPUT="$("$TMP_BIN" --version 2>&1)"; then
+        echo ""
+        echo "✗ Verification failed: the freshly built binary at ${TMP_BIN} cannot start:"
+        echo "$SMOKE_OUTPUT" | sed 's/^/    /'
+        echo "The previous version at ${INSTALL_DIR}/omp-zh was left untouched."
+        exit 1
+    fi
+
+    if ! mv -f "$TMP_BIN" "${INSTALL_DIR}/omp-zh"; then
+        echo "✗ Failed to install the verified binary to ${INSTALL_DIR}/omp-zh; previous version left in place"
+        exit 1
+    fi
+
     echo ""
-    echo "✓ Installed omp via bun"
-    echo "Run 'omp' to get started!"
+    echo "✓ Installed omp-zh from source to ${INSTALL_DIR}/omp-zh"
+    echo "Run 'omp-zh' to get started!"
 }
 
 # Install binary from GitHub releases
@@ -238,48 +426,166 @@ install_binary() {
         fi
     fi
 
-    BINARY="omp-${PLATFORM}-${ARCH}"
-    # Get release tag
+    BINARY="omp-zh-${PLATFORM}-${ARCH}"
+    require_json_parser
+    # Get release tag. The tag must exist; otherwise we stop here instead of
+    # guessing at a download URL.
     if [ -n "$REF" ]; then
         echo "Fetching release $REF..."
-        if RELEASE_JSON=$(curl -fsSL --connect-timeout 10 --max-time 60 "https://api.github.com/repos/${REPO}/releases/tags/${REF}"); then
-            LATEST=$(echo "$RELEASE_JSON" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
-        else
+        if ! RELEASE_JSON=$(curl -fsSL --connect-timeout 10 --max-time 60 "https://api.github.com/repos/${REPO}/releases/tags/${REF}"); then
             echo "Release tag not found: $REF"
             echo "For branch/commit installs, use --source with --ref."
             exit 1
         fi
     else
         echo "Fetching latest release..."
-        RELEASE_JSON=$(curl -fsSL --connect-timeout 10 --max-time 60 "https://api.github.com/repos/${REPO}/releases/latest")
-        LATEST=$(echo "$RELEASE_JSON" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
+        if ! RELEASE_JSON=$(curl -fsSL --connect-timeout 10 --max-time 60 "https://api.github.com/repos/${REPO}/releases/latest"); then
+            echo "Failed to fetch release metadata from GitHub API"
+            exit 1
+        fi
     fi
 
+    LATEST="$(printf '%s' "$RELEASE_JSON" | json_eval "$JSON_QUERY_TAG_PY" "$JSON_QUERY_TAG_JS")" || {
+        echo "Failed to read the release tag from GitHub release metadata"
+        exit 1
+    }
     if [ -z "$LATEST" ]; then
         echo "Failed to fetch release tag"
         exit 1
     fi
     echo "Using version: $LATEST"
 
-    mkdir -p "$INSTALL_DIR"
-    # Download binary
-    BINARY_URL="https://github.com/${REPO}/releases/download/${LATEST}/${BINARY}"
-    echo "Downloading ${BINARY}..."
-    curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 "$BINARY_URL" -o "${INSTALL_DIR}/omp"
-    chmod +x "${INSTALL_DIR}/omp"
+    # Select the binary asset strictly by name: exactly one asset whose
+    # `name` field equals the target basename (case-sensitive).
+    ASSET_QUERY_RC=0
+    ASSET_LINES="$(printf '%s' "$RELEASE_JSON" | json_eval "$JSON_QUERY_ASSET_PY" "$JSON_QUERY_ASSET_JS" "$BINARY")" || ASSET_QUERY_RC=$?
+    if [ "$ASSET_QUERY_RC" -ne 0 ]; then
+        case "$ASSET_QUERY_RC" in
+            2) echo "Release ${LATEST} contains no asset named ${BINARY}" ;;
+            3) echo "Release ${LATEST} contains more than one asset named ${BINARY}" ;;
+            4) echo "Release asset ${BINARY} carries an invalid digest (expected exactly 'sha256:<64 lowercase hex>')" ;;
+            5) echo "Release asset ${BINARY} has no browser_download_url" ;;
+            *) echo "Failed to parse release metadata for ${BINARY}" ;;
+        esac
+        exit 1
+    fi
+    BINARY_URL="$(printf '%s\n' "$ASSET_LINES" | sed -n '1p')"
+    EXPECTED="$(printf '%s\n' "$ASSET_LINES" | sed -n '2p')"
+    if [ -z "$BINARY_URL" ]; then
+        echo "Release asset ${BINARY} has no browser_download_url"
+        exit 1
+    fi
 
-    # Verify the freshly installed binary can actually start before reporting
-    # success. Bun's musl-target binaries link libstdc++/libgcc dynamically,
-    # which stock Alpine/musl systems do not ship, so the download succeeds while
-    # the binary exits 127 with relocation errors. Never claim success for a
-    # binary that cannot run.
-    if ! SMOKE_OUTPUT="$("${INSTALL_DIR}/omp" --version 2>&1)"; then
+    # Expected hash: prefer the asset's strict `sha256:<64 hex>` digest. When
+    # the digest is absent, download the unique SHA256SUMS.txt manifest and
+    # accept only one strictly formatted `<64 hex>  <basename>` line.
+    MANIFEST_URL=""
+    if [ -z "$EXPECTED" ]; then
+        SUMS_RC=0
+        SUMS_URL="$(printf '%s' "$RELEASE_JSON" | json_eval "$JSON_QUERY_SUMS_PY" "$JSON_QUERY_SUMS_JS")" || SUMS_RC=$?
+        if [ "$SUMS_RC" -eq 2 ]; then
+            echo "Release ${LATEST} has no SHA256SUMS.txt asset to verify ${BINARY}"
+            exit 1
+        elif [ "$SUMS_RC" -eq 3 ]; then
+            echo "Release ${LATEST} carries more than one SHA256SUMS.txt asset"
+            exit 1
+        elif [ "$SUMS_RC" -eq 5 ]; then
+            echo "SHA256SUMS.txt asset has no browser_download_url"
+            exit 1
+        elif [ "$SUMS_RC" -ne 0 ]; then
+            echo "Failed to read SHA256SUMS.txt metadata for release ${LATEST}"
+            exit 1
+        fi
+        if [ -z "$SUMS_URL" ]; then
+            echo "SHA256SUMS.txt asset has no browser_download_url"
+            exit 1
+        fi
+        MANIFEST_URL="$SUMS_URL"
+    fi
+
+    # Download the binary into a unique temp sibling of the final target so the
+    # publish step is an atomic same-directory rename.
+    mkdir -p "$INSTALL_DIR" || {
+        echo "Failed to create ${INSTALL_DIR}"
+        exit 1
+    }
+    TMP_BIN=""
+    MANIFEST_TMP=""
+    trap 'rm -f "$TMP_BIN" "$MANIFEST_TMP"' EXIT
+
+    TMP_BIN="$(make_install_temp omp-zh)" || {
+        echo "Failed to create a temp file in ${INSTALL_DIR}"
+        exit 1
+    }
+
+    echo "Downloading ${BINARY}..."
+    if ! curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 "$BINARY_URL" -o "$TMP_BIN"; then
+        echo "Failed to download ${BINARY_URL}"
+        exit 1
+    fi
+
+    # Mark the temp binary executable so the hash check and smoke test below
+    # can run it, and so the final rename keeps a usable 0755 file. `chmod +x`
+    # alone would leave mktemp's 0700 in place (owner-only read); 755 keeps the
+    # installed binary world-readable on shared machines.
+    chmod 755 "$TMP_BIN" || {
+        echo "Failed to mark ${TMP_BIN} executable"
+        exit 1
+    }
+
+    if [ -n "$MANIFEST_URL" ]; then
+        MANIFEST_TMP="$(make_install_temp omp-zh-sums)" || {
+            echo "Failed to create a temp file in ${INSTALL_DIR}"
+            exit 1
+        }
+        if ! curl -fsSL --connect-timeout 10 --max-time 60 "$MANIFEST_URL" -o "$MANIFEST_TMP"; then
+            echo "Failed to download checksum manifest ${MANIFEST_URL}"
+            exit 1
+        fi
+        STRICT_COUNT="$(grep -Ec "^[0-9a-f]{64}  ${BINARY}\$" "$MANIFEST_TMP" || true)"
+        if [ "$STRICT_COUNT" -eq 1 ]; then
+            EXPECTED="$(grep -E "^[0-9a-f]{64}  ${BINARY}\$" "$MANIFEST_TMP" | cut -d' ' -f1)"
+        elif [ "$STRICT_COUNT" -gt 1 ]; then
+            echo "Checksum manifest ${MANIFEST_URL} lists ${BINARY} more than once"
+            exit 1
+        elif grep -Fq "$BINARY" "$MANIFEST_TMP"; then
+            echo "Checksum manifest ${MANIFEST_URL} has no strictly formatted entry for ${BINARY} (expected '<64 lowercase hex>  ${BINARY}')"
+            exit 1
+        else
+            echo "Checksum manifest ${MANIFEST_URL} has no entry for ${BINARY}"
+            exit 1
+        fi
+    fi
+
+    # Verify the downloaded bytes against the expected hash (case-normalized).
+    ACTUAL="$(file_sha256 "$TMP_BIN")"
+    if ! printf '%s' "$ACTUAL" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+        echo "Could not compute a valid SHA-256 for ${TMP_BIN} (need sha256sum, shasum, or openssl)"
+        exit 1
+    fi
+    EXPECTED_LOWER="$(printf '%s' "$EXPECTED" | tr 'A-F' 'a-f')"
+    ACTUAL_LOWER="$(printf '%s' "$ACTUAL" | tr 'A-F' 'a-f')"
+    if [ "$ACTUAL_LOWER" != "$EXPECTED_LOWER" ]; then
+        echo "SHA-256 mismatch for downloaded ${BINARY}:"
+        echo "  expected: ${EXPECTED_LOWER}"
+        echo "  actual:   ${ACTUAL_LOWER}"
+        echo "The previous version at ${INSTALL_DIR}/omp-zh was left untouched."
+        exit 1
+    fi
+
+    # Smoke the temp binary before touching the target. Bun's musl-target
+    # binaries link libstdc++/libgcc dynamically, which stock Alpine/musl
+    # systems do not ship, so the download can succeed while the binary exits
+    # 127 with relocation errors. Never claim success for a binary that cannot
+    # run, and never replace the old version with one that cannot start.
+    if ! SMOKE_OUTPUT="$("$TMP_BIN" --version 2>&1)"; then
         echo ""
-        echo "✗ omp was downloaded to ${INSTALL_DIR}/omp but cannot start:"
+        echo "✗ Verification failed: the downloaded binary at ${TMP_BIN} cannot start:"
         echo "$SMOKE_OUTPUT" | sed 's/^/    /'
+        echo "The previous version at ${INSTALL_DIR}/omp-zh was left untouched."
         if [ "$PLATFORM" = "linux-musl" ]; then
             echo ""
-            echo "The musl build links libstdc++/libgcc dynamically. Install them, then re-run 'omp':"
+            echo "The musl build links libstdc++/libgcc dynamically. Install them, then re-run the installer:"
             if command -v apk >/dev/null 2>&1; then
                 echo "    apk add libstdc++ libgcc"
             else
@@ -289,13 +595,19 @@ install_binary() {
         exit 1
     fi
 
+    # All checks passed: atomically replace the old binary.
+    if ! mv -f "$TMP_BIN" "${INSTALL_DIR}/omp-zh"; then
+        echo "✗ Failed to install the verified binary to ${INSTALL_DIR}/omp-zh; previous version left in place"
+        exit 1
+    fi
+
     echo ""
-    echo "✓ Installed omp to ${INSTALL_DIR}/omp"
+    echo "✓ Installed omp-zh ${LATEST} to ${INSTALL_DIR}/omp-zh"
 
     # Check if in PATH
     case ":$PATH:" in
-        *":$INSTALL_DIR:"*) echo "Run 'omp' to get started!" ;;
-        *) echo "Add ${INSTALL_DIR} to your PATH, then run 'omp'" ;;
+        *":$INSTALL_DIR:"*) echo "Run 'omp-zh' to get started!" ;;
+        *) echo "Add ${INSTALL_DIR} to your PATH, then run 'omp-zh'" ;;
     esac
 }
 
@@ -319,16 +631,8 @@ case "$MODE" in
         install_binary
         ;;
     *)
-        # Default: use bun only when it matches the host architecture, otherwise
-        # fall back to the prebuilt binary so Rosetta bun can't force an x86_64 build.
-        if has_bun && bun_arch_matches_host; then
-            require_bun_version
-            install_via_bun
-        else
-            if has_bun; then
-                echo "Detected bun with architecture '$(bun_arch)' on a '$(host_arch)' host; using the prebuilt binary instead."
-            fi
-            install_binary
-        fi
+        # GitHub binaries are the canonical fork distribution until a fork-owned
+        # npm package is configured. Use --source explicitly for a checkout install.
+        install_binary
         ;;
 esac
