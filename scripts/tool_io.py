@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 import json
+import os
 import random
 import time
 from typing import Any, Literal
@@ -15,7 +16,12 @@ LimitMode = Literal["calls", "events"]
 DEFAULT_MAX_ITEMS = 50_000
 DEFAULT_SINCE_DAYS = 30
 DEFAULT_MAX_FILES = 500
-DEFAULT_SESSIONS_DIR = Path.home() / ".omp" / "agent" / "sessions"
+CONFIG_DIR_NAME = os.environ.get("PI_CONFIG_DIR") or ".omp-zh"
+CONFIG_ROOT = Path.home() / CONFIG_DIR_NAME
+DEFAULT_AGENT_DIR = Path(
+    os.environ.get("PI_CODING_AGENT_DIR") or CONFIG_ROOT / "agent"
+).expanduser()
+DEFAULT_SESSIONS_DIR = DEFAULT_AGENT_DIR / "sessions"
 
 
 TOOL_GROUPS: dict[str, tuple[str, ...]] = {

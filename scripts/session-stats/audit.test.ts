@@ -2,7 +2,15 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { normalizeReadPath, parseSince, scanFile } from "./audit";
+import { getConfigRootDir, getSessionsDir } from "@oh-my-pi/pi-utils";
+import { CACHE_PATH, normalizeReadPath, parseSince, SESSIONS_ROOT, scanFile } from "./audit";
+
+describe("state paths", () => {
+	it("uses the central omp-zh identity paths", () => {
+		expect(SESSIONS_ROOT).toBe(getSessionsDir());
+		expect(CACHE_PATH).toBe(path.join(getConfigRootDir(), "stats-audit-cache.json"));
+	});
+});
 
 describe("parseSince", () => {
 	it("maps window suffixes to milliseconds", () => {

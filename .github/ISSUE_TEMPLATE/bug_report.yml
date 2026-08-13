@@ -48,9 +48,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: omp version
-      description: Output of `omp --version`
-      placeholder: "e.g. 12.1.0"
+      label: omp-zh version
+      description: Output of `omp-zh --version`
+      placeholder: "e.g. 17.2.12-zh.1"
     validations:
       required: true
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Sync ~/.omp/agent/sessions/**/*.jsonl into ~/.omp/stats.db (ss_* tables).
+Sync ~/.omp-zh/agent/sessions/**/*.jsonl into ~/.omp-zh/stats.db (ss_* tables).
 
 Incremental: per-file byte offset + mtime is tracked in ss_sessions. Only new
 bytes are parsed on re-runs. Tokenization (o200k_base) and the hashline edit
@@ -49,8 +49,13 @@ except ImportError:
 # --------------------------------------------------------------------------- #
 # Config
 
-SESSIONS_ROOT = Path.home() / ".omp" / "agent" / "sessions"
-DB_PATH = Path.home() / ".omp" / "stats.db"
+CONFIG_DIR_NAME = os.environ.get("PI_CONFIG_DIR") or ".omp-zh"
+CONFIG_ROOT = Path.home() / CONFIG_DIR_NAME
+AGENT_DIR = Path(
+    os.environ.get("PI_CODING_AGENT_DIR") or CONFIG_ROOT / "agent"
+).expanduser()
+SESSIONS_ROOT = AGENT_DIR / "sessions"
+DB_PATH = CONFIG_ROOT / "stats.db"
 TOKENIZER_NAME = "o200k_base"
 SCHEMA_VERSION = 3
 # Bump whenever parse_hashline_input / find_longest_repeat / duplicated_anchors

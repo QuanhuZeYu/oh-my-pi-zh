@@ -7,13 +7,14 @@ Subcommands:
   edits       — edit-tool reliability audit (port of cmd_edits.rs)
   followups   — five hashline-edit detectors (port of cmd_followups.rs)
 
-Each subcommand reads from ~/.omp/stats.db. Run sync.py first.
+Each subcommand reads from ~/.omp-zh/stats.db. Run sync.py first.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import sqlite3
@@ -22,7 +23,8 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-DB_PATH = Path.home() / ".omp" / "stats.db"
+CONFIG_ROOT = Path.home() / (os.environ.get("PI_CONFIG_DIR") or ".omp-zh")
+DB_PATH = CONFIG_ROOT / "stats.db"
 
 
 # --------------------------------------------------------------------------- #

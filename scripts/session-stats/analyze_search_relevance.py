@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -34,7 +35,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-DB_PATH = Path.home() / ".omp" / "stats.db"
+CONFIG_ROOT = Path.home() / (os.environ.get("PI_CONFIG_DIR") or ".omp-zh")
+DB_PATH = CONFIG_ROOT / "stats.db"
 OUT_DIR = Path(__file__).resolve().parent / "out"
 
 DEFAULT_SINCE = "2026-04-01"  # search/grep traffic before this is sparse

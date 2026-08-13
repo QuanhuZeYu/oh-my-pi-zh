@@ -4,12 +4,12 @@
   "name": "@oh-my-pi/typescript-edit-benchmark",
   "version": "0.0.1",
   "description": "Edit benchmark suite using TypeScript source code mutations",
-  "homepage": "https://omp.sh",
+  "homepage": "https://github.com/QuanhuZeYu/oh-my-pi-zh",
   "author": "Can Boluk",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/can1357/oh-my-pi.git",
+    "url": "git+https://github.com/QuanhuZeYu/oh-my-pi-zh.git",
     "directory": "packages/typescript-edit-benchmark"
   },
   "exports": {

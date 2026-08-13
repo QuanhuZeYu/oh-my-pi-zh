@@ -2,7 +2,7 @@
 """
 Replay-based optimizer for the read tool's config.
 
-Inputs (from ~/.omp/stats.db, since --since):
+Inputs (from ~/.omp-zh/stats.db, since --since):
   * every `read` call's args  (selector / offset / limit / bare)
   * every result's `[Showing lines A-B of N]` footer  → actual returned
     range AND the file's total line count
@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sqlite3
 import sys
@@ -41,7 +42,8 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import numpy as np
 
-DB_PATH = Path.home() / ".omp" / "stats.db"
+CONFIG_ROOT = Path.home() / (os.environ.get("PI_CONFIG_DIR") or ".omp-zh")
+DB_PATH = CONFIG_ROOT / "stats.db"
 OUT_DIR = Path(__file__).resolve().parent / "out"
 DEFAULT_SINCE = "2026-05-04"
 

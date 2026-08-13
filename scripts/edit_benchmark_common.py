@@ -639,10 +639,10 @@ def resolve_omp_bin(raw: str | None) -> str:
     repo_bin = resolve_repo_omp_bin()
     if repo_bin:
         return repo_bin
-    found = shutil.which("omp")
+    found = shutil.which("omp-zh")
     if not found:
         raise SystemExit(
-            "Could not find `omp` on PATH and could not resolve the repo CLI. Set --omp-bin or OMP_BIN."
+            "Could not find `omp-zh` on PATH and could not resolve the repo CLI. Set --omp-bin or OMP_BIN."
         )
     return found
 
@@ -912,7 +912,7 @@ def parse_args(description: str) -> argparse.Namespace:
     parser.add_argument(
         "--omp-bin",
         default=os.environ.get("OMP_BIN"),
-        help="Executable to launch. Defaults to the repo checkout CLI, then falls back to `omp` on PATH.",
+        help="Executable to launch. Defaults to the repo checkout CLI, then falls back to `omp-zh` on PATH.",
     )
     parser.add_argument(
         "--timeout", type=float, default=60.0, help="Per-turn timeout in seconds."

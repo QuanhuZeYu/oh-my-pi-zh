@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Backtest GPT-5 Harmony-header leak handling against ~/.omp/stats.db.
+Backtest GPT-5 Harmony-header leak handling against ~/.omp-zh/stats.db.
 
 This is a dry-run analysis tool. It does not mutate stats.db or session JSONL.
 It scans stored assistant/tool-call surfaces, applies a selected detection and
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -21,7 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-DB_PATH = Path.home() / ".omp" / "stats.db"
+CONFIG_ROOT = Path.home() / (os.environ.get("PI_CONFIG_DIR") or ".omp-zh")
+DB_PATH = CONFIG_ROOT / "stats.db"
 
 MARKER_RE = re.compile(r"\bto=functions\.[A-Za-z_][A-Za-z0-9_]*")
 HARMONY_RE = re.compile(r"<\|(start|end|channel|message|call|return)\|>")

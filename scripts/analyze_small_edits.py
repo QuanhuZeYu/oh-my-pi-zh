@@ -13,6 +13,7 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from tool_io import (
+        DEFAULT_SESSIONS_DIR,
         ReservoirSample,
         ToolIOConfig,
         ToolInvocation,
@@ -21,6 +22,7 @@ if __package__ in (None, ""):
     )
 else:
     from scripts.tool_io import (
+        DEFAULT_SESSIONS_DIR,
         ReservoirSample,
         ToolIOConfig,
         ToolInvocation,
@@ -97,9 +99,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Analyze small edit/ast_edit tool usage in session logs."
     )
-    parser.add_argument(
-        "--sessions-dir", type=Path, default=Path.home() / ".omp" / "agent" / "sessions"
-    )
+    parser.add_argument("--sessions-dir", type=Path, default=DEFAULT_SESSIONS_DIR)
     parser.add_argument("--sample-size", type=positive_int, default=30)
     parser.add_argument("--max-files", type=positive_int, default=500)
     parser.add_argument("--since-days", type=positive_int, default=30)
