@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed a transient `SQLITE_BUSY` during the post-refresh OAuth persistence CAS dropping a freshly rotated refresh token. `AuthStorage.refreshStoredOAuthCredential` now retries the CAS update (and the non-CAS fallback update) on the BUSY family within a small bounded budget before rethrowing, preserving peer-win semantics; `SQLITE_CORRUPT` and other non-BUSY failures still propagate immediately, and a failed persistence never disables the credential or re-invokes the provider refresh.
+
 ## [17.2.12] - 2026-08-08
 
 ### Fixed

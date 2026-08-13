@@ -160,23 +160,24 @@ export class AgentStorage {
 			);
 		}
 
-		this.#initializeSchema();
-		this.#hardenPermissions(dbPath);
+		try {
+			this.#initializeSchema();
+			this.#hardenPermissions(dbPath);
 
-		// Create AuthCredentialStore with our open database
-		this.#authStore = new SqliteAuthCredentialStore(this.#db);
+			// Create AuthCredentialStore with our open database
+			this.#authStore = new SqliteAuthCredentialStore(this.#db);
 
-		this.#listSettingsStmt = this.#db.prepare("SELECT key, value FROM settings");
-		this.#upsertModelUsageStmt = this.#db.prepare(
-			`INSERT INTO model_usage (model_key, last_used_at) VALUES (?, ${SQLITE_NOW_EPOCH}) ON CONFLICT(model_key) DO UPDATE SET last_used_at = ${SQLITE_NOW_EPOCH}`,
-		);
-		this.#listModelUsageStmt = this.#db.prepare(
-			"SELECT model_key, last_used_at FROM model_usage ORDER BY last_used_at DESC",
-		);
-		// Recency-weighted upsert: past MODEL_PERF_DECAY_AT samples, every new
-		// sample first halves the aggregates so old measurements fade out.
-		this.#upsertModelPerfStmt = this.#db.prepare(
-			`INSERT INTO model_perf (model_key, samples, output_tokens, gen_ms, ttft_samples, ttft_ms, updated_at)
+			this.#listSettingsStmt = this.#db.prepare("SELECT key, value FROM settings");
+			this.#upsertModelUsageStmt = this.#db.prepare(
+				`INSERT INTO model_usage (model_key, last_used_at) VALUES (?, ${SQLITE_NOW_EPOCH}) ON CONFLICT(model_key) DO UPDATE SET last_used_at = ${SQLITE_NOW_EPOCH}`,
+			);
+			this.#listModelUsageStmt = this.#db.prepare(
+				"SELECT model_key, last_used_at FROM model_usage ORDER BY last_used_at DESC",
+			);
+			// Recency-weighted upsert: past MODEL_PERF_DECAY_AT samples, every new
+			// sample first halves the aggregates so old measurements fade out.
+			this.#upsertModelPerfStmt = this.#db.prepare(
+				`INSERT INTO model_perf (model_key, samples, output_tokens, gen_ms, ttft_samples, ttft_ms, updated_at)
 VALUES (?1, 1, ?2, ?3, ?4, ?5, ${SQLITE_NOW_EPOCH})
 ON CONFLICT(model_key) DO UPDATE SET
 	samples = (CASE WHEN model_perf.samples >= ${MODEL_PERF_DECAY_AT} THEN model_perf.samples / 2 ELSE model_perf.samples END) + 1,
@@ -185,10 +186,16 @@ ON CONFLICT(model_key) DO UPDATE SET
 	ttft_samples = (CASE WHEN model_perf.samples >= ${MODEL_PERF_DECAY_AT} THEN model_perf.ttft_samples * 0.5 ELSE model_perf.ttft_samples END) + excluded.ttft_samples,
 	ttft_ms = (CASE WHEN model_perf.samples >= ${MODEL_PERF_DECAY_AT} THEN model_perf.ttft_ms * 0.5 ELSE model_perf.ttft_ms END) + excluded.ttft_ms,
 	updated_at = ${SQLITE_NOW_EPOCH}`,
-		);
-		this.#listModelPerfStmt = this.#db.prepare(
-			"SELECT model_key, samples, output_tokens, gen_ms, ttft_samples, ttft_ms FROM model_perf",
-		);
+			);
+			this.#listModelPerfStmt = this.#db.prepare(
+				"SELECT model_key, samples, output_tokens, gen_ms, ttft_samples, ttft_ms FROM model_perf",
+			);
+		} catch (err) {
+			try {
+				this.#db.close();
+			} catch {}
+			throw err;
+		}
 	}
 
 	/**
@@ -230,7 +237,13 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);
 `);
 
-		const settingsInfo = this.#db.prepare("PRAGMA table_info(settings)").all() as Array<{ name?: string }>;
+		const settingsInfoStmt = this.#db.prepare("PRAGMA table_info(settings)");
+		let settingsInfo: Array<{ name?: string }>;
+		try {
+			settingsInfo = settingsInfoStmt.all() as Array<{ name?: string }>;
+		} finally {
+			settingsInfoStmt.finalize();
+		}
 		const hasSettingsTable = settingsInfo.length > 0;
 		const hasKey = settingsInfo.some(column => column.name === "key");
 		const hasValue = settingsInfo.some(column => column.name === "value");
@@ -246,7 +259,13 @@ CREATE TABLE settings (
 		} else if (!hasKey || !hasValue) {
 			// Migrate v1 schema: single JSON blob in `data` column → per-key rows
 			let legacySettings: Record<string, unknown> | null = null;
-			const row = this.#db.prepare("SELECT data FROM settings WHERE id = 1").get() as { data?: string } | undefined;
+			const legacyStmt = this.#db.prepare("SELECT data FROM settings WHERE id = 1");
+			let row: { data?: string } | undefined;
+			try {
+				row = legacyStmt.get() as { data?: string } | undefined;
+			} finally {
+				legacyStmt.finalize();
+			}
 			if (row?.data) {
 				try {
 					const parsed = JSON.parse(row.data);
@@ -273,11 +292,15 @@ CREATE TABLE settings (
 					const insert = this.#db.prepare(
 						`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ${SQLITE_NOW_EPOCH})`,
 					);
-					for (const [key, value] of Object.entries(settings)) {
-						if (value === undefined) continue;
-						const serialized = JSON.stringify(value);
-						if (serialized === undefined) continue;
-						insert.run(key, serialized);
+					try {
+						for (const [key, value] of Object.entries(settings)) {
+							if (value === undefined) continue;
+							const serialized = JSON.stringify(value);
+							if (serialized === undefined) continue;
+							insert.run(key, serialized);
+						}
+					} finally {
+						insert.finalize();
 					}
 				}
 			});
@@ -285,9 +308,13 @@ CREATE TABLE settings (
 			migrate(legacySettings);
 		}
 
-		const versionRow = this.#db.prepare("SELECT version FROM schema_version ORDER BY version DESC LIMIT 1").get() as
-			| { version?: number }
-			| undefined;
+		const versionStmt = this.#db.prepare("SELECT version FROM schema_version ORDER BY version DESC LIMIT 1");
+		let versionRow: { version?: number } | undefined;
+		try {
+			versionRow = versionStmt.get() as { version?: number } | undefined;
+		} finally {
+			versionStmt.finalize();
+		}
 		const schemaVersion = typeof versionRow?.version === "number" ? versionRow.version : 0;
 		if (versionRow?.version !== undefined && versionRow.version !== SCHEMA_VERSION) {
 			logger.warn("AgentStorage schema version mismatch", {
@@ -298,7 +325,12 @@ CREATE TABLE settings (
 		if (schemaVersion < SCHEMA_VERSION) {
 			this.#migrateSchema(schemaVersion);
 		}
-		this.#db.prepare("INSERT OR REPLACE INTO schema_version(version) VALUES (?)").run(SCHEMA_VERSION);
+		const schemaVersionStmt = this.#db.prepare("INSERT OR REPLACE INTO schema_version(version) VALUES (?)");
+		try {
+			schemaVersionStmt.run(SCHEMA_VERSION);
+		} finally {
+			schemaVersionStmt.finalize();
+		}
 	}
 
 	#migrateSchema(fromVersion: number): void {
@@ -315,7 +347,12 @@ CREATE TABLE settings (
 			// Purge the old aggregates and re-arm the stats.db backfill so
 			// history is re-imported through the corrected fold.
 			this.#db.run("DELETE FROM model_perf");
-			this.#db.prepare("DELETE FROM meta WHERE key = ?").run(MODEL_PERF_BACKFILL_KEY);
+			const metaDeleteStmt = this.#db.prepare("DELETE FROM meta WHERE key = ?");
+			try {
+				metaDeleteStmt.run(MODEL_PERF_BACKFILL_KEY);
+			} finally {
+				metaDeleteStmt.finalize();
+			}
 		}
 	}
 
@@ -391,19 +428,49 @@ FROM model_usage_legacy
 	}
 	/** @internal Reset all singletons and close their databases — test-only. */
 	static resetInstance(): void {
-		for (const storage of instances.values()) storage.#close();
+		let firstError: unknown;
+		for (const storage of instances.values()) {
+			try {
+				storage.#close();
+			} catch (err) {
+				if (firstError === undefined) firstError = err;
+			}
+		}
 		instances.clear();
+		if (firstError !== undefined) throw firstError;
 	}
 
+	#closed = false;
+
 	#close(): void {
-		this.#listSettingsStmt.finalize();
-		this.#upsertModelUsageStmt.finalize();
-		this.#listModelUsageStmt.finalize();
-		this.#upsertModelPerfStmt.finalize();
-		this.#listModelPerfStmt.finalize();
-		// SqliteAuthCredentialStore.close() finalizes its own statements and
-		// closes the shared #db handle — must run after our statements finalize.
-		this.#authStore.close();
+		if (this.#closed) return;
+		this.#closed = true;
+		// Deliver queued perf samples before statements finalize: the drain
+		// timer would otherwise fire after #db closes and either lose the
+		// samples or write into a disposed database.
+		this.#perfDrain.flush();
+		let firstError: unknown;
+		for (const finalize of [
+			() => this.#listSettingsStmt.finalize(),
+			() => this.#upsertModelUsageStmt.finalize(),
+			() => this.#listModelUsageStmt.finalize(),
+			() => this.#upsertModelPerfStmt.finalize(),
+			() => this.#listModelPerfStmt.finalize(),
+		]) {
+			try {
+				finalize();
+			} catch (err) {
+				if (firstError === undefined) firstError = err;
+			}
+		}
+		try {
+			// SqliteAuthCredentialStore.close() finalizes its own statements and
+			// closes the shared #db handle — must run after our statements finalize.
+			this.#authStore.close();
+		} catch (err) {
+			if (firstError === undefined) firstError = err;
+		}
+		if (firstError !== undefined) throw firstError;
 	}
 
 	/**
@@ -536,15 +603,24 @@ FROM model_usage_legacy
 		if (!this.#autoPerfBackfill || this.#perfBackfillChecked) return;
 		this.#perfBackfillChecked = true;
 		try {
-			const marker = this.#db.prepare("SELECT value FROM meta WHERE key = ?").get(MODEL_PERF_BACKFILL_KEY);
+			const markerStmt = this.#db.prepare("SELECT value FROM meta WHERE key = ?");
+			let marker: unknown;
+			try {
+				marker = markerStmt.get(MODEL_PERF_BACKFILL_KEY);
+			} finally {
+				markerStmt.finalize();
+			}
 			if (marker) return;
 			const statsDbPath = getStatsDbPath();
 			if (!fs.existsSync(statsDbPath)) return;
 			void this.backfillModelPerfFromStats(statsDbPath)
 				.then(imported => {
-					this.#db
-						.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
-						.run(MODEL_PERF_BACKFILL_KEY, "complete");
+					const markerWrite = this.#db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
+					try {
+						markerWrite.run(MODEL_PERF_BACKFILL_KEY, "complete");
+					} finally {
+						markerWrite.finalize();
+					}
 					logger.info("AgentStorage imported model perf history from stats.db", { imported });
 				})
 				.catch(error => {
@@ -572,9 +648,10 @@ FROM model_usage_legacy
 	 */
 	async backfillModelPerfFromStats(statsDbPath: string): Promise<number> {
 		const statsDb = new Database(statsDbPath, { readonly: true });
+		let select: Statement | null = null;
 		try {
 			statsDb.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
-			const select = statsDb.prepare(
+			select = statsDb.prepare(
 				`SELECT rowid, timestamp, provider, model, output_tokens, duration, ttft
 FROM messages
 WHERE (timestamp < ?1 OR (timestamp = ?1 AND rowid < ?2))
@@ -634,14 +711,19 @@ ON CONFLICT(model_key) DO UPDATE SET
 	ttft_ms = model_perf.ttft_ms + excluded.ttft_ms,
 	updated_at = ${SQLITE_NOW_EPOCH}`,
 				);
-				this.#db.transaction(() => {
-					for (const [key, accum] of sums) {
-						upsert.run(key, accum.samples, accum.outputTokens, accum.genMs, accum.ttftSamples, accum.ttftMs);
-					}
-				})();
+				try {
+					this.#db.transaction(() => {
+						for (const [key, accum] of sums) {
+							upsert.run(key, accum.samples, accum.outputTokens, accum.genMs, accum.ttftSamples, accum.ttftMs);
+						}
+					})();
+				} finally {
+					upsert.finalize();
+				}
 			}
 			return imported;
 		} finally {
+			select?.finalize();
 			statsDb.close();
 		}
 	}
@@ -680,13 +762,24 @@ ON CONFLICT(model_key) DO UPDATE SET
 				? "SELECT id, provider, credential_type, data, disabled_cause FROM auth_credentials WHERE provider = ? ORDER BY id ASC"
 				: "SELECT id, provider, credential_type, data, disabled_cause FROM auth_credentials ORDER BY id ASC",
 		);
-		const rows = (provider ? stmt.all(provider) : stmt.all()) as Array<{
+		let rows: Array<{
 			id: number;
 			provider: string;
 			credential_type: string;
 			data: string;
 			disabled_cause: string | null;
 		}>;
+		try {
+			rows = (provider ? stmt.all(provider) : stmt.all()) as Array<{
+				id: number;
+				provider: string;
+				credential_type: string;
+				data: string;
+				disabled_cause: string | null;
+			}>;
+		} finally {
+			stmt.finalize();
+		}
 
 		const results: StoredAuthCredential[] = [];
 		for (const row of rows) {

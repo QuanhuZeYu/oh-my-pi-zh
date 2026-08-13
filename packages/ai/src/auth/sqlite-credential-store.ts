@@ -1433,8 +1433,12 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 			if (provider) {
 				this.#purgeSupersededDisabledRows(provider, this.listAuthCredentials(provider));
 			}
-		} catch {
-			// Ignore update failures
+		} catch (error) {
+			// Persistence mutations must surface failures: swallowing BUSY/CORRUPT
+			// here silently diverged the in-memory snapshot from disk and kept
+			// the caller's corruption latch from ever firing.
+			logger.warn("SqliteAuthCredentialStore failed to update auth credential", { id, error: String(error) });
+			throw error;
 		}
 	}
 
@@ -1482,8 +1486,12 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	deleteAuthCredential(id: number, disabledCause: string): void {
 		try {
 			this.#deleteStmt.run(normalizeDisabledCause(disabledCause), id);
-		} catch {
-			// Ignore delete failures
+		} catch (error) {
+			// Persistence mutations must surface failures: swallowing BUSY/CORRUPT
+			// here silently diverged the in-memory snapshot from disk and kept
+			// the caller's corruption latch from ever firing.
+			logger.warn("SqliteAuthCredentialStore failed to delete auth credential", { id, error: String(error) });
+			throw error;
 		}
 	}
 
@@ -1516,8 +1524,15 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	deleteAuthCredentialsForProvider(provider: string, disabledCause: string): void {
 		try {
 			this.#deleteByProviderStmt.run(normalizeDisabledCause(disabledCause), provider);
-		} catch {
-			// Ignore delete failures
+		} catch (error) {
+			// Persistence mutations must surface failures: swallowing BUSY/CORRUPT
+			// here silently diverged the in-memory snapshot from disk and kept
+			// the caller's corruption latch from ever firing.
+			logger.warn("SqliteAuthCredentialStore failed to delete provider auth credentials", {
+				provider,
+				error: String(error),
+			});
+			throw error;
 		}
 	}
 
@@ -1808,109 +1823,135 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 
 	recordClientUsage(report: ClientUsageReport): void {
 		const now = Date.now();
-		this.#db
-			.query(
+		let upsertClient: Statement | undefined;
+		let findBucket: Statement | undefined;
+		let merge: Statement | undefined;
+		let insert: Statement | undefined;
+		try {
+			upsertClient = this.#db.query(
 				`INSERT INTO clients (install_id, hostname, first_seen, last_seen) VALUES (?, ?, ?, ?)
 				 ON CONFLICT(install_id) DO UPDATE SET hostname = COALESCE(excluded.hostname, hostname), last_seen = excluded.last_seen`,
-			)
-			.run(report.installId, report.hostname ?? null, now, now);
-		const findBucket = this.#db.query(
-			`SELECT id FROM client_usage
-			 WHERE install_id = ? AND provider = ? AND model = ? AND recorded_at >= ?
-			 ORDER BY recorded_at DESC LIMIT 1`,
-		);
-		const merge = this.#db.query(
-			`UPDATE client_usage SET recorded_at = ?, requests = requests + ?, input_tokens = input_tokens + ?,
-				output_tokens = output_tokens + ?, cache_read_tokens = cache_read_tokens + ?,
-				cache_write_tokens = cache_write_tokens + ?, cost_usd = cost_usd + ? WHERE id = ?`,
-		);
-		const insert = this.#db.query(
-			`INSERT INTO client_usage (recorded_at, install_id, provider, model, requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		);
-		for (const entry of report.entries) {
-			// Merge into the newest row of the same (install, provider, model)
-			// bucket so 10s client flushes don't accrete one row apiece forever.
-			const bucketFloor = entry.at - CLIENT_USAGE_BUCKET_MS;
-			const existing = findBucket.get(report.installId, entry.provider, entry.model, bucketFloor) as {
-				id: number;
-			} | null;
-			if (existing) {
-				merge.run(
+			);
+			upsertClient.run(report.installId, report.hostname ?? null, now, now);
+			findBucket = this.#db.query(
+				`SELECT id FROM client_usage
+				 WHERE install_id = ? AND provider = ? AND model = ? AND recorded_at >= ?
+				 ORDER BY recorded_at DESC LIMIT 1`,
+			);
+			merge = this.#db.query(
+				`UPDATE client_usage SET recorded_at = ?, requests = requests + ?, input_tokens = input_tokens + ?,
+					output_tokens = output_tokens + ?, cache_read_tokens = cache_read_tokens + ?,
+					cache_write_tokens = cache_write_tokens + ?, cost_usd = cost_usd + ? WHERE id = ?`,
+			);
+			insert = this.#db.query(
+				`INSERT INTO client_usage (recorded_at, install_id, provider, model, requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			);
+			for (const entry of report.entries) {
+				// Merge into the newest row of the same (install, provider, model)
+				// bucket so 10s client flushes don't accrete one row apiece forever.
+				const bucketFloor = entry.at - CLIENT_USAGE_BUCKET_MS;
+				const existing = findBucket.get(report.installId, entry.provider, entry.model, bucketFloor) as {
+					id: number;
+				} | null;
+				if (existing) {
+					merge.run(
+						entry.at,
+						entry.requests,
+						entry.inputTokens,
+						entry.outputTokens,
+						entry.cacheReadTokens,
+						entry.cacheWriteTokens,
+						entry.costUsd,
+						existing.id,
+					);
+					continue;
+				}
+				insert.run(
 					entry.at,
+					report.installId,
+					entry.provider,
+					entry.model,
 					entry.requests,
 					entry.inputTokens,
 					entry.outputTokens,
 					entry.cacheReadTokens,
 					entry.cacheWriteTokens,
 					entry.costUsd,
-					existing.id,
 				);
-				continue;
 			}
-			insert.run(
-				entry.at,
-				report.installId,
-				entry.provider,
-				entry.model,
-				entry.requests,
-				entry.inputTokens,
-				entry.outputTokens,
-				entry.cacheReadTokens,
-				entry.cacheWriteTokens,
-				entry.costUsd,
-			);
+		} finally {
+			for (const stmt of [upsertClient, findBucket, merge, insert]) {
+				try {
+					stmt?.finalize();
+				} catch {}
+			}
 		}
 	}
 
 	getClientUsageSummary(sinceMs: number): ClientUsageSummary {
-		const clients = this.#db
-			.query("SELECT install_id, hostname, first_seen, last_seen FROM clients ORDER BY last_seen DESC")
-			.all() as Array<{ install_id: string; hostname: string | null; first_seen: number; last_seen: number }>;
-		const aggregates = this.#db
-			.query(
+		let clientsStmt: Statement | undefined;
+		let aggregatesStmt: Statement | undefined;
+		try {
+			clientsStmt = this.#db.query(
+				"SELECT install_id, hostname, first_seen, last_seen FROM clients ORDER BY last_seen DESC",
+			);
+			const clients = clientsStmt.all() as Array<{
+				install_id: string;
+				hostname: string | null;
+				first_seen: number;
+				last_seen: number;
+			}>;
+			aggregatesStmt = this.#db.query(
 				`SELECT install_id, provider, SUM(requests) requests, SUM(input_tokens) input_tokens,
 					SUM(output_tokens) output_tokens, SUM(cache_read_tokens) cache_read_tokens,
 					SUM(cache_write_tokens) cache_write_tokens, SUM(cost_usd) cost_usd
 				 FROM client_usage WHERE recorded_at >= ? GROUP BY install_id, provider
 				 ORDER BY install_id, SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens) DESC`,
-			)
-			.all(sinceMs) as Array<{
-			install_id: string;
-			provider: string;
-			requests: number;
-			input_tokens: number;
-			output_tokens: number;
-			cache_read_tokens: number;
-			cache_write_tokens: number;
-			cost_usd: number;
-		}>;
-		const providersByInstall = new Map<string, ClientProviderUsage[]>();
-		for (const row of aggregates) {
-			let list = providersByInstall.get(row.install_id);
-			if (!list) {
-				list = [];
-				providersByInstall.set(row.install_id, list);
+			);
+			const aggregates = aggregatesStmt.all(sinceMs) as Array<{
+				install_id: string;
+				provider: string;
+				requests: number;
+				input_tokens: number;
+				output_tokens: number;
+				cache_read_tokens: number;
+				cache_write_tokens: number;
+				cost_usd: number;
+			}>;
+			const providersByInstall = new Map<string, ClientProviderUsage[]>();
+			for (const row of aggregates) {
+				let list = providersByInstall.get(row.install_id);
+				if (!list) {
+					list = [];
+					providersByInstall.set(row.install_id, list);
+				}
+				list.push({
+					provider: row.provider,
+					requests: row.requests,
+					inputTokens: row.input_tokens,
+					outputTokens: row.output_tokens,
+					cacheReadTokens: row.cache_read_tokens,
+					cacheWriteTokens: row.cache_write_tokens,
+					costUsd: row.cost_usd,
+				});
 			}
-			list.push({
-				provider: row.provider,
-				requests: row.requests,
-				inputTokens: row.input_tokens,
-				outputTokens: row.output_tokens,
-				cacheReadTokens: row.cache_read_tokens,
-				cacheWriteTokens: row.cache_write_tokens,
-				costUsd: row.cost_usd,
-			});
+			return {
+				clients: clients.map(client => ({
+					installId: client.install_id,
+					hostname: client.hostname ?? undefined,
+					firstSeen: client.first_seen,
+					lastSeen: client.last_seen,
+					providers: providersByInstall.get(client.install_id) ?? [],
+				})),
+			};
+		} finally {
+			for (const stmt of [clientsStmt, aggregatesStmt]) {
+				try {
+					stmt?.finalize();
+				} catch {}
+			}
 		}
-		return {
-			clients: clients.map(client => ({
-				installId: client.install_id,
-				hostname: client.hostname ?? undefined,
-				firstSeen: client.first_seen,
-				lastSeen: client.last_seen,
-				providers: providersByInstall.get(client.install_id) ?? [],
-			})),
-		};
 	}
 
 	// ─── Convenience methods for CLI ────────────────────────────────────────
@@ -2006,61 +2047,86 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
 	}
 
 	#readDataVersion(): number {
-		const row = this.#db.query("PRAGMA data_version").get() as { data_version?: number } | null;
-		return row?.data_version ?? 0;
+		const stmt = this.#db.query("PRAGMA data_version");
+		try {
+			const row = stmt.get() as { data_version?: number } | null;
+			return row?.data_version ?? 0;
+		} finally {
+			stmt.finalize();
+		}
 	}
 
 	#readAuthRevision(): number {
-		const row = this.#db.query("SELECT revision FROM auth_change_revision WHERE id = 1").get() as {
-			revision?: number;
-		} | null;
-		return row?.revision ?? 0;
+		const stmt = this.#db.query("SELECT revision FROM auth_change_revision WHERE id = 1");
+		try {
+			const row = stmt.get() as { revision?: number } | null;
+			return row?.revision ?? 0;
+		} finally {
+			stmt.finalize();
+		}
 	}
 
 	#readLocalAuthRevision(): number {
-		const row = this.#db.query("SELECT revision FROM auth_local_change_revision WHERE id = 1").get() as {
-			revision?: number;
-		} | null;
-		return row?.revision ?? 0;
+		const stmt = this.#db.query("SELECT revision FROM auth_local_change_revision WHERE id = 1");
+		try {
+			const row = stmt.get() as { revision?: number } | null;
+			return row?.revision ?? 0;
+		} finally {
+			stmt.finalize();
+		}
 	}
 
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
-		this.#listActiveStmt.finalize();
-		this.#listActiveByProviderStmt.finalize();
-		this.#listDisabledStmt.finalize();
-		this.#listDisabledByProviderStmt.finalize();
-		this.#insertStmt.finalize();
-		this.#updateStmt.finalize();
-		this.#deleteStmt.finalize();
-		this.#deleteIfMatchesStmt.finalize();
-		this.#deleteByProviderStmt.finalize();
-		this.#hardDeleteStmt.finalize();
-		this.#getCacheStmt.finalize();
-		this.#getCacheIncludingExpiredStmt.finalize();
-		this.#upsertCacheStmt.finalize();
-		this.#deleteExpiredCacheStmt.finalize();
-		this.#getCredentialBlockStmt.finalize();
-		this.#listCredentialBlocksByCredentialStmt.finalize();
-		this.#upsertCredentialBlockStmt.finalize();
-		this.#deleteCredentialBlocksStmt.finalize();
-		this.#deleteCredentialBlockStmt.finalize();
-		this.#deleteExpiredCredentialBlocksStmt.finalize();
-		this.#insertUsageHistoryStmt.finalize();
-		this.#lastUsageHistoryStmt.finalize();
-		this.#listUsageHistoryStmt.finalize();
-		this.#updateUsageHistoryStmt.finalize();
-		this.#insertUsageCostStmt.finalize();
-		this.#listUsageCostsStmt.finalize();
-		this.#updateIfMatchesStmt.finalize();
-		this.#updateIfMatchesWithLeaseStmt.finalize();
-		this.#deleteIfMatchesWithLeaseStmt.finalize();
-		this.#deleteCachePrefixStmt.finalize();
-		this.#acquireCredentialRefreshLeaseStmt.finalize();
-		this.#getCredentialRefreshLeaseStmt.finalize();
-		this.#renewCredentialRefreshLeaseStmt.finalize();
-		this.#releaseCredentialRefreshLeaseStmt.finalize();
-		this.#db.close();
+		let firstError: unknown;
+		for (const finalize of [
+			() => this.#listActiveStmt.finalize(),
+			() => this.#listActiveByProviderStmt.finalize(),
+			() => this.#listDisabledStmt.finalize(),
+			() => this.#listDisabledByProviderStmt.finalize(),
+			() => this.#insertStmt.finalize(),
+			() => this.#updateStmt.finalize(),
+			() => this.#deleteStmt.finalize(),
+			() => this.#deleteIfMatchesStmt.finalize(),
+			() => this.#deleteByProviderStmt.finalize(),
+			() => this.#hardDeleteStmt.finalize(),
+			() => this.#getCacheStmt.finalize(),
+			() => this.#getCacheIncludingExpiredStmt.finalize(),
+			() => this.#upsertCacheStmt.finalize(),
+			() => this.#deleteExpiredCacheStmt.finalize(),
+			() => this.#getCredentialBlockStmt.finalize(),
+			() => this.#listCredentialBlocksByCredentialStmt.finalize(),
+			() => this.#upsertCredentialBlockStmt.finalize(),
+			() => this.#deleteCredentialBlocksStmt.finalize(),
+			() => this.#deleteCredentialBlockStmt.finalize(),
+			() => this.#deleteExpiredCredentialBlocksStmt.finalize(),
+			() => this.#insertUsageHistoryStmt.finalize(),
+			() => this.#lastUsageHistoryStmt.finalize(),
+			() => this.#listUsageHistoryStmt.finalize(),
+			() => this.#updateUsageHistoryStmt.finalize(),
+			() => this.#insertUsageCostStmt.finalize(),
+			() => this.#listUsageCostsStmt.finalize(),
+			() => this.#updateIfMatchesStmt.finalize(),
+			() => this.#updateIfMatchesWithLeaseStmt.finalize(),
+			() => this.#deleteIfMatchesWithLeaseStmt.finalize(),
+			() => this.#deleteCachePrefixStmt.finalize(),
+			() => this.#acquireCredentialRefreshLeaseStmt.finalize(),
+			() => this.#getCredentialRefreshLeaseStmt.finalize(),
+			() => this.#renewCredentialRefreshLeaseStmt.finalize(),
+			() => this.#releaseCredentialRefreshLeaseStmt.finalize(),
+		]) {
+			try {
+				finalize();
+			} catch (err) {
+				if (firstError === undefined) firstError = err;
+			}
+		}
+		try {
+			this.#db.close();
+		} catch (err) {
+			if (firstError === undefined) firstError = err;
+		}
+		if (firstError !== undefined) throw firstError;
 	}
 }

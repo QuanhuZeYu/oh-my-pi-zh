@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -6,6 +7,7 @@ import {
 	type AuthCredentialStore,
 	AuthStorage,
 	type CredentialDisabledEvent,
+	isSqliteBusyError,
 	SqliteAuthCredentialStore,
 } from "@oh-my-pi/pi-ai/auth-storage";
 import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
@@ -848,5 +850,234 @@ describe("AuthStorage OAuth refresh race", () => {
 		expect(refreshCalled).toBe(false);
 		expect(result).toMatchObject({ refreshed: false, removed: false });
 		expect(result.credential).toMatchObject({ type: "oauth", access: "peer-rotated-access" });
+	});
+
+	test("persists the rotated token when a transient real SQLITE_BUSY interrupts the CAS update", async () => {
+		if (!authStorage || !store) throw new Error("test setup failed");
+
+		await authStorage.set("unit-oauth-busy-recover", [
+			{ type: "oauth", access: "access-old", refresh: "refresh-old", expires: Date.now() - 60_000 },
+		]);
+		const credentialId = store.listAuthCredentials("unit-oauth-busy-recover")[0]?.id;
+		expect(credentialId).toBeDefined();
+		if (credentialId === undefined) return;
+
+		// Real contention, not a fabricated error: a sibling connection takes
+		// the WAL write lock, so the first CAS UPDATE blocks until the store's
+		// busy_timeout and surfaces a genuine SQLITE_BUSY. The lock is released
+		// once that BUSY is observed, before the bounded retry re-enters.
+		const locker = new Database(path.join(tempDir, "agent.db"));
+		try {
+			const realTryUpdate = store.tryUpdateAuthCredentialIfMatches?.bind(store);
+			if (!realTryUpdate) throw new Error("test store does not support CAS updates");
+			let busySeen = false;
+			const updateSpy = vi
+				.spyOn(store, "tryUpdateAuthCredentialIfMatches")
+				.mockImplementation((id, expectedData, credential, lease) => {
+					try {
+						return realTryUpdate(id, expectedData, credential, lease);
+					} catch (error) {
+						if (isSqliteBusyError(error) && !busySeen) {
+							busySeen = true;
+							locker.run("COMMIT");
+						}
+						throw error;
+					}
+				});
+
+			let refreshCalls = 0;
+			const result = await authStorage.refreshStoredOAuthCredential("unit-oauth-busy-recover", {
+				credentialId,
+				credentialFromRow: credential => credential,
+				forceRefresh: true,
+				async refresh(current) {
+					refreshCalls += 1;
+					// Hold the write lock across the first CAS attempt only.
+					locker.run("BEGIN EXCLUSIVE");
+					return {
+						...current,
+						access: "access-rotated",
+						refresh: "refresh-rotated",
+						expires: Date.now() + 60 * 60_000,
+					};
+				},
+			});
+
+			expect(busySeen).toBe(true);
+			expect(updateSpy).toHaveBeenCalledTimes(2);
+			// The provider refresh ran exactly once — the BUSY retry re-enters
+			// the persistence CAS, never the refresh itself.
+			expect(refreshCalls).toBe(1);
+			expect(result).toMatchObject({ refreshed: true, removed: false });
+			expect(result.credential).toMatchObject({ type: "oauth", access: "access-rotated" });
+			expect(events).toHaveLength(0);
+			const stored = store.listAuthCredentials("unit-oauth-busy-recover");
+			expect(stored[0]?.credential).toMatchObject({
+				type: "oauth",
+				access: "access-rotated",
+				refresh: "refresh-rotated",
+			});
+		} finally {
+			locker.close();
+		}
+	}, 15_000);
+
+	test("rethrows SQLITE_BUSY after exhausting the persistence budget without disabling", async () => {
+		if (!authStorage || !store) throw new Error("test setup failed");
+
+		await authStorage.set("unit-oauth-busy-exhausted", [
+			{ type: "oauth", access: "access-old", refresh: "refresh-old", expires: Date.now() - 60_000 },
+		]);
+		const credentialId = store.listAuthCredentials("unit-oauth-busy-exhausted")[0]?.id;
+		expect(credentialId).toBeDefined();
+		if (credentialId === undefined) return;
+
+		const locker = new Database(path.join(tempDir, "agent.db"));
+		try {
+			const realTryUpdate = store.tryUpdateAuthCredentialIfMatches?.bind(store);
+			if (!realTryUpdate) throw new Error("test store does not support CAS updates");
+			let busyAttempts = 0;
+			const updateSpy = vi
+				.spyOn(store, "tryUpdateAuthCredentialIfMatches")
+				.mockImplementation((id, expectedData, credential, lease) => {
+					try {
+						return realTryUpdate(id, expectedData, credential, lease);
+					} catch (error) {
+						if (isSqliteBusyError(error)) {
+							busyAttempts += 1;
+							// Release only after the final budgeted attempt, so the
+							// lease-release cleanup in the finally path can land.
+							if (busyAttempts >= 3) locker.run("COMMIT");
+						}
+						throw error;
+					}
+				});
+			const disableSpy = vi.spyOn(store, "tryDisableAuthCredentialIfMatches");
+
+			let refreshCalls = 0;
+			let caught: unknown;
+			try {
+				await authStorage.refreshStoredOAuthCredential("unit-oauth-busy-exhausted", {
+					credentialId,
+					credentialFromRow: credential => credential,
+					forceRefresh: true,
+					async refresh(current) {
+						refreshCalls += 1;
+						locker.run("BEGIN EXCLUSIVE");
+						return {
+							...current,
+							access: "access-rotated",
+							refresh: "refresh-rotated",
+							expires: Date.now() + 60 * 60_000,
+						};
+					},
+				});
+				throw new Error("expected persistence to reject after the BUSY retry budget");
+			} catch (error) {
+				caught = error;
+			}
+
+			// Every attempt hit the real lock and the budget gave up.
+			expect(updateSpy).toHaveBeenCalledTimes(3);
+			expect(busyAttempts).toBe(3);
+			expect(isSqliteBusyError(caught)).toBe(true);
+			// BUSY is lock contention, not an invalid refresh token: no disable,
+			// no repeated provider refresh, and the stored row is untouched.
+			expect(refreshCalls).toBe(1);
+			expect(disableSpy).not.toHaveBeenCalled();
+			expect(events).toHaveLength(0);
+			const stored = store.listAuthCredentials("unit-oauth-busy-exhausted");
+			expect(stored[0]?.credential).toMatchObject({ type: "oauth", access: "access-old", refresh: "refresh-old" });
+		} finally {
+			locker.close();
+		}
+	}, 15_000);
+
+	test("does not retry a non-BUSY persistence failure", async () => {
+		if (!authStorage || !store) throw new Error("test setup failed");
+
+		await authStorage.set("unit-oauth-write-trigger", [
+			{ type: "oauth", access: "access-old", refresh: "refresh-old", expires: Date.now() - 60_000 },
+		]);
+
+		// Real failure path: every UPDATE on auth_credentials aborts inside
+		// SQLite itself (SQLITE_CONSTRAINT from RAISE(ABORT)), which is not a
+		// BUSY code and must short-circuit the retry budget.
+		const db = new Database(path.join(tempDir, "agent.db"));
+		try {
+			db.run(`
+				CREATE TRIGGER fail_oauth_cas_update
+				BEFORE UPDATE ON auth_credentials
+				BEGIN
+					SELECT RAISE(ABORT, 'forced credential write failure');
+				END;
+			`);
+		} finally {
+			db.close();
+		}
+
+		const updateSpy = vi.spyOn(store, "tryUpdateAuthCredentialIfMatches");
+		let refreshCalls = 0;
+		await expect(
+			authStorage.refreshStoredOAuthCredential("unit-oauth-write-trigger", {
+				credentialFromRow: credential => credential,
+				forceRefresh: true,
+				async refresh(current) {
+					refreshCalls += 1;
+					return {
+						...current,
+						access: "access-rotated",
+						refresh: "refresh-rotated",
+						expires: Date.now() + 60 * 60_000,
+					};
+				},
+			}),
+		).rejects.toThrow("forced credential write failure");
+
+		expect(updateSpy).toHaveBeenCalledTimes(1);
+		expect(refreshCalls).toBe(1);
+		expect(events).toHaveLength(0);
+		const stored = store.listAuthCredentials("unit-oauth-write-trigger");
+		expect(stored[0]?.credential).toMatchObject({ type: "oauth", access: "access-old", refresh: "refresh-old" });
+	});
+
+	test("rethrows SQLITE_CORRUPT immediately without retrying or disabling", async () => {
+		if (!authStorage || !store) throw new Error("test setup failed");
+
+		await authStorage.set("unit-oauth-corrupt", [
+			{ type: "oauth", access: "access-old", refresh: "refresh-old", expires: Date.now() - 60_000 },
+		]);
+
+		// A corrupt store cannot be synthesized from user-space SQLite, so the
+		// store surface throws the coded error a damaged database produces —
+		// the same shape the open()-path BUSY tests use.
+		const corruption = new Error("database disk image is malformed") as Error & { code: string };
+		corruption.code = "SQLITE_CORRUPT";
+		const updateSpy = vi.spyOn(store, "tryUpdateAuthCredentialIfMatches").mockImplementation(() => {
+			throw corruption;
+		});
+		const disableSpy = vi.spyOn(store, "tryDisableAuthCredentialIfMatches");
+
+		let refreshCalls = 0;
+		await expect(
+			authStorage.refreshStoredOAuthCredential("unit-oauth-corrupt", {
+				credentialFromRow: credential => credential,
+				forceRefresh: true,
+				async refresh(current) {
+					refreshCalls += 1;
+					return {
+						...current,
+						access: "access-rotated",
+						refresh: "refresh-rotated",
+						expires: Date.now() + 60 * 60_000,
+					};
+				},
+			}),
+		).rejects.toThrow("database disk image is malformed");
+
+		expect(updateSpy).toHaveBeenCalledTimes(1);
+		expect(refreshCalls).toBe(1);
+		expect(disableSpy).not.toHaveBeenCalled();
+		expect(events).toHaveLength(0);
 	});
 });

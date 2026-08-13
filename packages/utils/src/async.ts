@@ -59,6 +59,8 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string,
 export class AsyncDrain<T> {
 	#queue?: T[];
 	#promise = Promise.resolve();
+	#timer?: ReturnType<typeof setTimeout>;
+	#exec?: () => void;
 
 	constructor(readonly delayMs: number = 0) {}
 
@@ -69,6 +71,14 @@ export class AsyncDrain<T> {
 			this.#queue = queue = [];
 			const { promise, resolve, reject } = Promise.withResolvers<void>();
 			const exec = (): void => {
+				// Idempotent: a manual flush() that runs first detaches the batch;
+				// the armed timer/microtask firing afterwards must be a no-op.
+				if (this.#exec !== exec) return;
+				this.#exec = undefined;
+				if (this.#timer !== undefined) {
+					clearTimeout(this.#timer);
+					this.#timer = undefined;
+				}
 				try {
 					if (this.#queue === queue) {
 						this.#queue = undefined;
@@ -78,8 +88,9 @@ export class AsyncDrain<T> {
 					reject(error);
 				}
 			};
+			this.#exec = exec;
 			if (this.delayMs > 0) {
-				setTimeout(exec, this.delayMs);
+				this.#timer = setTimeout(exec, this.delayMs);
 			} else {
 				queueMicrotask(exec);
 			}
@@ -87,5 +98,17 @@ export class AsyncDrain<T> {
 		}
 		queue.push(value);
 		return this.#promise;
+	}
+
+	/**
+	 * Synchronously deliver any pending batch, cancelling the armed timer.
+	 * The batch's values reach the handler exactly once — a later timer or
+	 * microtask fire is a no-op — and the push promises resolve with the
+	 * handler's result. No-op when no batch is pending. Callers closing a
+	 * backing resource use this so queued values are not dropped or flushed
+	 * into a disposed sink after the resource is gone.
+	 */
+	flush(): void {
+		this.#exec?.();
 	}
 }

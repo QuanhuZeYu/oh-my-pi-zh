@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { $env, $envExact, extractRetryHint, getAgentDbPath, logger } from "@oh-my-pi/pi-utils";
 import {
+	isSqliteBusyError,
 	isSqliteCorruptionError,
 	resolveCredentialIdentityKey,
 	SqliteAuthCredentialStore,
@@ -723,6 +724,17 @@ const OAUTH_REFRESH_LEASE_POLL_MS = 50;
 const OAUTH_REFRESH_LEASE_RENEW_MS = 5_000;
 const OAUTH_REFRESH_OPERATION_TIMEOUT_MS = 10_000;
 /**
+ * Bounded BUSY retry budget for persisting a refreshed OAuth credential.
+ * The store connection already waits its `busy_timeout` inside SQLite before
+ * surfacing a `SQLITE_BUSY` code, so only a few short re-entries are needed to
+ * ride out a transient writer (checkpoint, WAL recovery, peer rotation) —
+ * never enough to feel like a hang. Budget exhaustion rethrows the BUSY error
+ * without disabling the credential or re-invoking the provider refresh, which
+ * already rotated the token.
+ */
+const OAUTH_REFRESH_PERSIST_BUSY_MAX_ATTEMPTS = 3;
+const OAUTH_REFRESH_PERSIST_BUSY_RETRY_DELAY_MS = 100;
+/**
  * Cap on the buffered credential_disabled backlog held while no handler is attached.
  * In practice the backlog is 0–N where N ≈ active providers (≤ ~20). The cap exists so
  * pathological detach-without-reattach loops can't grow memory unboundedly.
@@ -1129,6 +1141,38 @@ function raceCredentialRefreshWithSignal<T>(
 	return Promise.race([promise, abort.promise]).finally(() => {
 		signal.removeEventListener("abort", onAbort);
 	});
+}
+
+/**
+ * Run a persistence mutation, retrying only the SQLite BUSY family (see
+ * {@link isSqliteBusyError}) within a small bounded budget. BUSY means lock
+ * contention — the statement was never applied — so re-running the same CAS
+ * predicate is safe and preserves peer-win semantics. Corruption and every
+ * other non-BUSY failure rethrow immediately; an exhausted budget rethrows
+ * the last BUSY error so the caller surfaces a lock failure without treating
+ * it as an invalid refresh token (no disable, no provider refresh retry).
+ */
+async function persistRefreshedCredentialOnBusy(
+	attempt: () => boolean,
+	signal: AbortSignal | undefined,
+): Promise<boolean> {
+	let lastBusyError: unknown;
+	for (let attemptIndex = 0; attemptIndex < OAUTH_REFRESH_PERSIST_BUSY_MAX_ATTEMPTS; attemptIndex++) {
+		try {
+			return attempt();
+		} catch (error) {
+			if (!isSqliteBusyError(error)) throw error;
+			lastBusyError = error;
+			if (attemptIndex < OAUTH_REFRESH_PERSIST_BUSY_MAX_ATTEMPTS - 1) {
+				await raceCredentialRefreshWithSignal(
+					Bun.sleep(OAUTH_REFRESH_PERSIST_BUSY_RETRY_DELAY_MS),
+					signal,
+					"OAuth refresh persistence retry aborted by caller",
+				);
+			}
+		}
+	}
+	throw lastBusyError;
 }
 
 function authCredentialEquals(left: AuthCredential, right: AuthCredential): boolean {
@@ -2570,14 +2614,23 @@ export class AuthStorage {
 						orgName: refreshed.orgName ?? current.orgName,
 					};
 			if (this.#store.tryUpdateAuthCredentialIfMatches) {
-				if (
-					!this.#store.tryUpdateAuthCredentialIfMatches(
-						row.id,
-						serialized.data,
-						merged,
-						leasedCredentialId !== undefined ? { owner, nowMs: Date.now() } : undefined,
-					)
-				) {
+				const casUpdate = this.#store.tryUpdateAuthCredentialIfMatches.bind(this.#store);
+				// Persist under bounded BUSY retry: a transient writer (WAL
+				// checkpoint, peer rotation) surfaces SQLITE_BUSY after the
+				// store's busy_timeout. Retrying the same CAS predicate keeps
+				// peer-win semantics and never re-invokes the provider refresh;
+				// CORRUPT and other non-BUSY failures rethrow immediately.
+				const casUpdated = await persistRefreshedCredentialOnBusy(
+					() =>
+						casUpdate(
+							row.id,
+							serialized.data,
+							merged,
+							leasedCredentialId !== undefined ? { owner, nowMs: Date.now() } : undefined,
+						),
+					options.signal,
+				);
+				if (!casUpdated) {
 					await this.reload();
 					const latest = this.#getStoredCredentials(provider).find(entry => entry.id === row.id)?.credential;
 					return {
@@ -2587,7 +2640,10 @@ export class AuthStorage {
 					};
 				}
 			} else {
-				this.#store.updateAuthCredential(row.id, merged);
+				await persistRefreshedCredentialOnBusy(() => {
+					this.#store.updateAuthCredential(row.id, merged);
+					return true;
+				}, options.signal);
 			}
 			this.#setStoredCredentials(
 				provider,
