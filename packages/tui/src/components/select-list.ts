@@ -50,12 +50,27 @@ export interface SelectListTruncatePrimaryContext {
 	isSelected: boolean;
 }
 
+/** Injectable UI strings for {@link SelectList}; absent keys fall back to English. */
+export interface SelectListStrings {
+	noMatches: string;
+	search: (query: string) => string;
+	typeToSearch: string;
+}
+
+const DEFAULT_SELECT_LIST_STRINGS: SelectListStrings = {
+	noMatches: "  No matching items",
+	search: (query: string) => `  Search: ${query}`,
+	typeToSearch: "  Type to search",
+};
+
 export interface SelectListLayoutOptions {
 	minPrimaryColumnWidth?: number;
 	maxPrimaryColumnWidth?: number;
 	truncatePrimary?: (context: SelectListTruncatePrimaryContext) => string;
 	/** Enable type-to-filter search when the item count exceeds maxVisible. Defaults to true. */
 	overflowSearch?: boolean;
+	/** Localized UI strings (fall back to English per-key). */
+	strings?: Partial<SelectListStrings>;
 	/**
 	 * Wrap long descriptions onto continuation rows indented under the
 	 * description column instead of truncating. Defaults to false so existing
@@ -167,7 +182,7 @@ export class SelectList implements Component, MouseRoutable {
 			if (showSearchStatus) {
 				lines.push(this.#renderStatusLine(width));
 			}
-			lines.push(this.theme.noMatch("  No matching items"));
+			lines.push(this.theme.noMatch(this.layout.strings?.noMatches ?? DEFAULT_SELECT_LIST_STRINGS.noMatches));
 			return lines;
 		}
 
@@ -460,7 +475,8 @@ export class SelectList implements Component, MouseRoutable {
 
 	#renderStatusLine(width: number): string {
 		const query = sanitizeSingleLine(this.#filterQuery);
-		const statusText = query ? `  Search: ${query}` : "  Type to search";
+		const strings = { ...DEFAULT_SELECT_LIST_STRINGS, ...this.layout.strings };
+		const statusText = query ? strings.search(query) : strings.typeToSearch;
 		return this.theme.scrollInfo(truncateToWidth(statusText, Math.max(1, width - 2), Ellipsis.Omit));
 	}
 

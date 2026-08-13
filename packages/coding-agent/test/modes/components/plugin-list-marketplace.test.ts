@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as os from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
@@ -7,6 +7,7 @@ import {
 	MarketplaceManager,
 } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
 import type { InstalledPlugin } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/types";
+import { resetI18nForTest, setLocale } from "@oh-my-pi/pi-coding-agent/i18n";
 import {
 	MarketplacePluginDetailComponent,
 	PluginListComponent,
@@ -17,6 +18,16 @@ import { initTheme } from "@oh-my-pi/pi-coding-agent/modes/theme/theme";
 
 beforeAll(async () => {
 	await initTheme();
+});
+
+beforeEach(() => {
+	// The plugin panel's framework chrome is localized; pin English so the
+	// assertions on labels/hints below stay stable against the zh-CN default.
+	setLocale("en");
+});
+
+afterEach(() => {
+	resetI18nForTest();
 });
 
 const npm = (name: string, opts: Partial<InstalledPlugin> = {}): InstalledPlugin => ({
@@ -118,8 +129,8 @@ describe("PluginListComponent", () => {
 
 		const text = stripVTControlCharacters(component.render(120).join("\n"));
 		expect(text).toContain("No plugins installed");
-		expect(text).toContain("omp plugin install <package>");
-		expect(text).toContain("omp plugin install <name>@<marketplace>");
+		expect(text).toContain("omp-zh plugin install <package>");
+		expect(text).toContain("omp-zh plugin install <name>@<marketplace>");
 	});
 
 	it("routes enter on a marketplace entry to onMarketplaceSelect", () => {
@@ -285,7 +296,7 @@ describe("MarketplacePluginDetailComponent", () => {
 
 	it("shortens home-relative install paths to ~ before rendering", () => {
 		const home = os.homedir();
-		const installPath = `${home}/.omp/cache/plugins/sample@mkt`;
+		const installPath = `${home}/.omp-zh/cache/plugins/sample@mkt`;
 		const plugin = marketplace("sample@mkt", { entry: { installPath } });
 
 		const component = new MarketplacePluginDetailComponent(plugin, {
@@ -296,7 +307,7 @@ describe("MarketplacePluginDetailComponent", () => {
 		const text = stripVTControlCharacters(component.render(120).join("\n"));
 		// `shortenPath` keeps the rest of the path intact but replaces $HOME with `~`,
 		// so the user's home directory never leaks into the rendered TUI surface.
-		expect(text).toContain("~/.omp/cache/plugins/sample@mkt");
+		expect(text).toContain("~/.omp-zh/cache/plugins/sample@mkt");
 		expect(text).not.toContain(home);
 	});
 });

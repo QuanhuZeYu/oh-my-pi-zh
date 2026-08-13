@@ -17,6 +17,7 @@ import {
 	SelectList,
 	type SettingItem,
 	SettingsList,
+	type SettingsListOptions,
 	type SgrMouseEvent,
 	Spacer,
 	type Tab,
@@ -41,6 +42,8 @@ import type {
 	StatusLineSeparatorStyle,
 } from "../../config/settings-schema";
 import { SETTING_TABS, TAB_METADATA } from "../../config/settings-schema";
+import { getLocaleRevision, t } from "../../i18n";
+import { getSettingGroupLabel, getSettingTabLabel } from "../../i18n/settings";
 import { getCurrentThemeName, getSelectListTheme, getSettingsListTheme, theme } from "../../modes/theme/theme";
 import { AUTO_THINKING, type ConfiguredThinkingLevel } from "../../thinking";
 import { getTabBarTheme } from "../shared";
@@ -95,7 +98,7 @@ class TextInputSubmenu extends Container {
 		this.addChild(this.#input);
 		this.addChild(new Spacer(1));
 		this.addChild(this.#error);
-		this.addChild(new Text(theme.fg("dim", "  Enter to save · Esc to cancel · Clear field to unset"), 0, 0));
+		this.addChild(new Text(theme.fg("dim", t("settings.submenu.textHint")), 0, 0));
 	}
 
 	handleInput(data: string): void {
@@ -134,7 +137,7 @@ class SelectSubmenu extends Container {
 		// Preview (if provided)
 		if (getPreview) {
 			this.addChild(new Spacer(1));
-			this.addChild(new Text(theme.fg("muted", "Preview:"), 0, 0));
+			this.addChild(new Text(theme.fg("muted", t("settings.submenu.preview")), 0, 0));
 			this.#previewText = new Text(getPreview(), 0, 0);
 			this.addChild(this.#previewText);
 		}
@@ -143,7 +146,13 @@ class SelectSubmenu extends Container {
 		this.addChild(new Spacer(1));
 
 		// Select list
-		this.#selectList = new SelectList(options, Math.min(options.length, 10), getSelectListTheme());
+		this.#selectList = new SelectList(options, Math.min(options.length, 10), getSelectListTheme(), {
+			strings: {
+				noMatches: t("select.noMatches"),
+				search: query => t("select.search", query),
+				typeToSearch: t("select.typeToSearch"),
+			},
+		});
 
 		// Pre-select current value
 		const currentIndex = options.findIndex(o => o.value === currentValue);
@@ -179,7 +188,7 @@ class SelectSubmenu extends Container {
 
 		// Hint
 		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("dim", "  Enter to select · Esc to go back"), 0, 0));
+		this.addChild(new Text(theme.fg("dim", t("settings.submenu.selectHint")), 0, 0));
 
 		// Footer (e.g. the snapcompact shape preview) below the interactive rows,
 		// so the list never shifts while browsing.
@@ -266,7 +275,13 @@ class MultiSelectSubmenu extends Container {
 						: theme.fg("accent", " ● ");
 			return { value: option.value, label: `${mark} ${option.label}`, description: option.description };
 		});
-		this.#selectList = new SelectList(items, Math.min(items.length, 12), getSelectListTheme());
+		this.#selectList = new SelectList(items, Math.min(items.length, 12), getSelectListTheme(), {
+			strings: {
+				noMatches: t("select.noMatches"),
+				search: query => t("select.search", query),
+				typeToSearch: t("select.typeToSearch"),
+			},
+		});
 		this.#selectList.setSelectedIndex(this.#cursor);
 		this.#selectList.onSelect = item => this.#toggle(item.value);
 		this.#selectList.onSelectionChange = item => {
@@ -276,9 +291,7 @@ class MultiSelectSubmenu extends Container {
 		this.addChild(this.#selectList);
 
 		this.addChild(new Spacer(1));
-		const hint = this.ordered
-			? "  Enter/Space to toggle · ←/→ move · 1-9 place at position · Esc to go back"
-			: "  Enter/Space to toggle · Esc to go back";
+		const hint = this.ordered ? t("settings.multiselect.orderedHint") : t("settings.multiselect.hint");
 		this.addChild(new Text(theme.fg("dim", hint), 0, 0));
 	}
 
@@ -366,18 +379,9 @@ class ProviderLimitsSubmenu extends Container {
 
 	#showProviderList(): void {
 		this.clear();
-		this.addChild(new Text(theme.bold(theme.fg("accent", "Max In-Flight Requests")), 0, 0));
+		this.addChild(new Text(theme.bold(theme.fg("accent", t("settings.providerLimits.title"))), 0, 0));
 		this.addChild(new Spacer(1));
-		this.addChild(
-			new Text(
-				theme.fg(
-					"muted",
-					"Select a provider, enter a positive number to cap concurrent LLM requests, or clear it for unlimited.",
-				),
-				0,
-				0,
-			),
-		);
+		this.addChild(new Text(theme.fg("muted", t("settings.providerLimits.description")), 0, 0));
 		this.addChild(new Spacer(1));
 
 		const limits = normalizeProviderMaxInFlightRequests(settings.get("providers.maxInFlightRequests"));
@@ -386,15 +390,28 @@ class ProviderLimitsSubmenu extends Container {
 			return {
 				value: provider,
 				label: provider,
-				description: limit === undefined ? "Unlimited" : `Limit: ${limit}`,
+				description:
+					limit === undefined ? t("settings.providerLimits.unlimited") : t("settings.providerLimits.limit", limit),
 			};
 		});
 		const clearItem: SelectItem[] =
 			Object.keys(limits).length === 0
 				? []
-				: [{ value: "__clear_all", label: "Clear all limits", description: "Make every provider unlimited" }];
+				: [
+						{
+							value: "__clear_all",
+							label: t("settings.providerLimits.clearAll"),
+							description: t("settings.providerLimits.clearAllDescription"),
+						},
+					];
 		const items = [...providerItems, ...clearItem];
-		this.#selectList = new SelectList(items, Math.min(Math.max(items.length, 1), 12), getSelectListTheme());
+		this.#selectList = new SelectList(items, Math.min(Math.max(items.length, 1), 12), getSelectListTheme(), {
+			strings: {
+				noMatches: t("select.noMatches"),
+				search: query => t("select.search", query),
+				typeToSearch: t("select.typeToSearch"),
+			},
+		});
 		this.#selectList.onSelect = item => {
 			if (item.value === "__clear_all") {
 				settings.set("providers.maxInFlightRequests", {});
@@ -408,7 +425,7 @@ class ProviderLimitsSubmenu extends Container {
 		this.#selectList.onCancel = this.onCancel;
 		this.addChild(this.#selectList);
 		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("dim", "  Enter to edit provider · Esc to go back"), 0, 0));
+		this.addChild(new Text(theme.fg("dim", t("settings.providerLimits.editHint")), 0, 0));
 	}
 
 	#showProviderEditor(provider: string): void {
@@ -417,8 +434,8 @@ class ProviderLimitsSubmenu extends Container {
 		this.#selectList = undefined;
 		this.addChild(
 			new TextInputSubmenu(
-				`Max In-Flight Requests: ${provider}`,
-				"Enter a positive number. Decimals round down. Clear the field to make this provider unlimited.",
+				t("settings.providerLimits.editorTitle", provider),
+				t("settings.providerLimits.editorDescription"),
 				limits[provider]?.toString() ?? "",
 				false,
 				value => {
@@ -428,7 +445,7 @@ class ProviderLimitsSubmenu extends Container {
 						delete next[provider];
 					} else {
 						const limit = Number(trimmed);
-						if (!Number.isFinite(limit) || limit <= 0) throw new Error("Limit must be a positive number.");
+						if (!Number.isFinite(limit) || limit <= 0) throw new Error(t("settings.providerLimits.invalid"));
 						next[provider] = Math.max(1, Math.floor(limit));
 					}
 					const normalized = validateProviderMaxInFlightRequests(next);
@@ -455,20 +472,23 @@ class ProviderLimitsSubmenu extends Container {
 }
 
 let cachedSidebarWidth: number | undefined;
+let cachedSidebarWidthRevision = -1;
 /**
  * Split-sidebar width derived from every group name in the schema (not just
  * the visible tab), so the divider column never moves when switching tabs or
  * when condition-gated groups appear.
  */
 function settingsSidebarWidth(): number {
-	if (cachedSidebarWidth === undefined) {
+	const revision = getLocaleRevision();
+	if (cachedSidebarWidth === undefined || cachedSidebarWidthRevision !== revision) {
 		let nameWidth = 0;
 		for (const tab of SETTING_TABS) {
 			for (const def of getSettingsForTab(tab)) {
-				if (def.group) nameWidth = Math.max(nameWidth, visibleWidth(def.group));
+				if (def.group) nameWidth = Math.max(nameWidth, visibleWidth(getSettingGroupLabel(def.group)));
 			}
 		}
 		cachedSidebarWidth = Math.min(22, nameWidth) + 4;
+		cachedSidebarWidthRevision = revision;
 	}
 	return cachedSidebarWidth;
 }
@@ -478,9 +498,9 @@ function getSettingsTabs(): Tab[] {
 		...SETTING_TABS.map(id => {
 			const meta = TAB_METADATA[id];
 			const icon = theme.symbol(meta.icon as Parameters<typeof theme.symbol>[0]);
-			return { id, label: `${icon} ${meta.label}`, short: icon };
+			return { id, label: `${icon} ${getSettingTabLabel(id, meta.label)}`, short: icon };
 		}),
-		{ id: "plugins", label: `${theme.icon.package} Plugins`, short: theme.icon.package },
+		{ id: "plugins", label: `${theme.icon.package} ${t("settings.tabs.plugins")}`, short: theme.icon.package },
 	];
 }
 
@@ -550,6 +570,22 @@ export class SettingsSelectorComponent implements Component {
 	#searchMatchCount = 0;
 	/** First matching item id per tab id, for Tab-key jumps while searching. */
 	#searchFirstMatch = new Map<string, string>();
+	/**
+	 * Options bag shared with the search SettingsList. SettingsList reads
+	 * `emptyText`/`strings` per render from this same object, so refreshing it
+	 * in `#setSearchQuery` re-localizes the no-match chrome after a live
+	 * `tui.language` switch without rebuilding the list.
+	 */
+	readonly #searchListOptions: SettingsListOptions = {
+		layout: "flat",
+		typeToSearch: false,
+		emptyText: t("settings.search.noMatches"),
+		hint: "",
+		strings: {
+			noMatching: t("select.noMatchingSettings"),
+			noMatchHint: t("select.noMatchHint"),
+		},
+	};
 	#textInputActive = false;
 	#hasSectionJump = false;
 	// Frame geometry from the last render, for mouse hit-testing (the
@@ -610,22 +646,21 @@ export class SettingsSelectorComponent implements Component {
 
 	#footerHintText(): string {
 		if (this.#searchList) {
-			return "Enter to change · Tab to jump tabs · Esc to exit search";
+			return t("settings.footer.search");
 		}
 		if (this.#currentTabId === "plugins") {
-			return "Tab to switch tabs · Esc to close";
+			return t("settings.footer.plugins");
 		}
 		if (this.#currentList?.sectionFocused) {
-			return "↑/↓ to jump sections · Tab/Enter to settings · ←/→ to switch tabs · Esc to close";
+			return t("settings.footer.section");
 		}
-		const nav = this.#hasSectionJump ? "Tab to jump sections · ←/→ to switch tabs" : "Tab to switch tabs";
-		return `Enter/Space to change · ${nav} · Type to search · Esc to close`;
+		return this.#hasSectionJump ? t("settings.footer.mainWithSections") : t("settings.footer.main");
 	}
 
 	/** Single-line search banner: accent icon, editable query with live cursor, right-aligned match count. */
 	#renderSearchBanner(width: number): string {
 		const icon = theme.symbol("icon.search");
-		const countText = this.#searchMatchCount === 1 ? "1 match" : `${this.#searchMatchCount} matches`;
+		const countText = t("settings.search.matches", this.#searchMatchCount);
 		const rightWidth = visibleWidth(countText) + 1; // trailing margin
 		const prefix = ` ${theme.fg("accent", icon)} `;
 		// The input pads itself to exactly this width and keeps the cursor in view.
@@ -647,7 +682,9 @@ export class SettingsSelectorComponent implements Component {
 		const tabLines = this.#tabBar.render(innerWidth);
 		const searching = this.#searchList !== null;
 		const showPreview = !searching && this.#currentTabId === "appearance";
-		const previewLines = showPreview ? ["", theme.fg("muted", "Preview:"), this.#getStatusPreviewString()] : [];
+		const previewLines = showPreview
+			? ["", theme.fg("muted", t("settings.preview")), this.#getStatusPreviewString()]
+			: [];
 
 		// Fixed chrome: top border, tabs, divider, [search row], divider, hint, bottom border.
 		const fixedRows = 1 + tabLines.length + 1 + (searching ? 1 : 0) + 1 + 1 + 1;
@@ -666,7 +703,7 @@ export class SettingsSelectorComponent implements Component {
 		}
 
 		const out: string[] = [];
-		out.push(topBorder(width, "Settings"));
+		out.push(topBorder(width, t("settings.title")));
 		this.#tabRowStart = out.length;
 		this.#tabRowCount = tabLines.length;
 		for (const line of tabLines) {
@@ -763,18 +800,14 @@ export class SettingsSelectorComponent implements Component {
 		this.#searchInput = new Input();
 		this.#searchInput.prompt = "";
 		this.#searchInput.setValue(initialQuery);
+		this.#refreshSearchListStrings();
 		const list = new SettingsList(
 			[],
 			10,
 			getSettingsListTheme(),
 			(id, newValue) => this.#onSearchSettingChange(id as SettingPath, newValue),
 			() => this.callbacks.onCancel(),
-			{
-				layout: "flat",
-				typeToSearch: false,
-				emptyText: "No matching settings",
-				hint: "",
-			},
+			this.#searchListOptions,
 		);
 		// Keep the footer tab highlight on the tab owning the selected result.
 		list.onSelectionChange = item => this.#syncTabBarToSelection(item);
@@ -784,6 +817,13 @@ export class SettingsSelectorComponent implements Component {
 		this.#setSearchQuery(initialQuery);
 	}
 
+	/** Sync the search list's captured no-match strings with the active locale. */
+	#refreshSearchListStrings(): void {
+		this.#searchListOptions.emptyText = t("settings.search.noMatches");
+		this.#searchListOptions.strings!.noMatching = t("select.noMatchingSettings");
+		this.#searchListOptions.strings!.noMatchHint = t("select.noMatchHint");
+	}
+
 	/**
 	 * Recompute matches across every settings tab. Results render as one flat
 	 * list with a heading row per tab; the footer tab bar reorders to show
@@ -791,6 +831,10 @@ export class SettingsSelectorComponent implements Component {
 	 */
 	#setSearchQuery(query: string): void {
 		if (!this.#searchList) return;
+		// Every recompute also refreshes the captured no-match strings so a
+		// locale switch made from inside the search UI (tui.language submenu)
+		// re-localizes the empty result chrome on the next render.
+		this.#refreshSearchListStrings();
 		if (query.length === 0) {
 			this.#endSearch(false);
 			return;
@@ -826,7 +870,10 @@ export class SettingsSelectorComponent implements Component {
 			const meta = TAB_METADATA[result.tab];
 			items.push({
 				id: `__tab:${result.tab}`,
-				label: `${theme.symbol(meta.icon as Parameters<typeof theme.symbol>[0])} ${meta.label}`,
+				label: `${theme.symbol(meta.icon as Parameters<typeof theme.symbol>[0])} ${getSettingTabLabel(
+					result.tab,
+					meta.label,
+				)}`,
 				currentValue: "",
 				heading: true,
 			});
@@ -874,19 +921,25 @@ export class SettingsSelectorComponent implements Component {
 		for (const id of matchedTabOrder) {
 			const meta = TAB_METADATA[id];
 			const icon = theme.symbol(meta.icon as Parameters<typeof theme.symbol>[0]);
+			const tabLabel = getSettingTabLabel(id, meta.label);
 			const count = counts.get(id) ?? 0;
 			if (count > 0) {
-				matched.push({ id, label: `${icon} ${meta.label} (${count})`, short: `${icon} ${count}` });
+				matched.push({ id, label: `${icon} ${tabLabel} (${count})`, short: `${icon} ${count}` });
 			}
 		}
 		for (const id of SETTING_TABS) {
 			if (matchedIds.has(id)) continue;
 			const meta = TAB_METADATA[id];
 			const icon = theme.symbol(meta.icon as Parameters<typeof theme.symbol>[0]);
-			empty.push({ id, label: `${icon} ${meta.label}`, short: icon, muted: true });
+			empty.push({ id, label: `${icon} ${getSettingTabLabel(id, meta.label)}`, short: icon, muted: true });
 		}
 		// Plugins hosts its own UI; it is not part of the schema-backed search.
-		empty.push({ id: "plugins", label: `${theme.icon.package} Plugins`, short: theme.icon.package, muted: true });
+		empty.push({
+			id: "plugins",
+			label: `${theme.icon.package} ${t("settings.tabs.plugins")}`,
+			short: theme.icon.package,
+			muted: true,
+		});
 		return [...matched, ...empty];
 	}
 
@@ -937,6 +990,7 @@ export class SettingsSelectorComponent implements Component {
 					description: def.description,
 					currentValue: currentValue ? "true" : "false",
 					values: ["true", "false"],
+					valueLabels: { true: t("settings.value.true"), false: t("settings.value.false") },
 					changed,
 				};
 
@@ -950,15 +1004,18 @@ export class SettingsSelectorComponent implements Component {
 					changed,
 				};
 
-			case "submenu":
+			case "submenu": {
+				const submenuValue = this.#getSubmenuCurrentValue(def.path, currentValue);
 				return {
 					id: def.path,
 					label: def.label,
 					description: def.description,
-					currentValue: this.#getSubmenuCurrentValue(def.path, currentValue),
+					currentValue: submenuValue,
+					valueLabels: Object.fromEntries(def.options.map(option => [option.value, option.label])),
 					submenu: (cv, done) => this.#createSubmenu(def, cv, done),
 					changed,
 				};
+			}
 
 			case "text":
 				return {
@@ -1164,7 +1221,7 @@ export class SettingsSelectorComponent implements Component {
 	#formatProviderLimitsValue(value: unknown): string {
 		const limits = normalizeProviderMaxInFlightRequests(value);
 		const entries = Object.entries(limits).sort(([a], [b]) => a.localeCompare(b));
-		if (entries.length === 0) return "Unlimited";
+		if (entries.length === 0) return t("settings.providerLimits.unlimited");
 		return entries.map(([provider, limit]) => `${provider}: ${limit}`).join(", ");
 	}
 
@@ -1197,7 +1254,7 @@ export class SettingsSelectorComponent implements Component {
 
 	#formatMultiSelectValue(def: SettingDef & { type: "multiselect" }, value: unknown): string {
 		const ids = Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
-		if (ids.length === 0) return def.ordered ? "default" : "none";
+		if (ids.length === 0) return def.ordered ? t("settings.value.default") : t("settings.value.none");
 		const labels = ids.map(id => def.options.find(option => option.value === id)?.label ?? id);
 		return def.ordered ? labels.join(" → ") : labels.join(", ");
 	}
@@ -1228,10 +1285,10 @@ export class SettingsSelectorComponent implements Component {
 			try {
 				parsed = JSON.parse(value || "{}");
 			} catch {
-				throw new Error(`Invalid record JSON for ${path}`);
+				throw new Error(t("settings.recordJsonInvalid", path));
 			}
 			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-				throw new Error(`Invalid record JSON for ${path}`);
+				throw new Error(t("settings.recordJsonInvalid", path));
 			}
 			if (path === "providers.maxInFlightRequests") {
 				parsed = validateProviderMaxInFlightRequests(parsed);
@@ -1281,6 +1338,14 @@ export class SettingsSelectorComponent implements Component {
 					settings.set(path, newValue as never);
 					this.callbacks.onChange(path, newValue);
 				}
+				// The interface language invalidates definitions and sidebar geometry,
+				// so rebuild the whole tab instead of reusing the stale `defs` closure.
+				if (path === "tui.language") {
+					this.#tabBar.setTabs(getSettingsTabs());
+					this.#showSettingsTab(tabId);
+					this.#currentList?.selectItem(path);
+					return;
+				}
 				// Submenu/text types already persisted the value inside their own
 				// done callbacks before SettingsList re-dispatches here. Re-run the
 				// definition-to-item mapping so condition-gated settings (e.g. the
@@ -1307,7 +1372,12 @@ export class SettingsSelectorComponent implements Component {
 			const item = this.#defToItem(def);
 			if (!item) continue;
 			if (def.group && def.group !== lastGroup) {
-				items.push({ id: `__heading:${def.group}`, label: def.group, currentValue: "", heading: true });
+				items.push({
+					id: `__heading:${def.group}`,
+					label: getSettingGroupLabel(def.group),
+					currentValue: "",
+					heading: true,
+				});
 				lastGroup = def.group;
 			}
 			items.push(item);
@@ -1328,7 +1398,7 @@ export class SettingsSelectorComponent implements Component {
 		if (this.callbacks.getStatusLinePreview) {
 			return this.callbacks.getStatusLinePreview();
 		}
-		return theme.fg("dim", "(preview not available)");
+		return theme.fg("dim", t("settings.previewUnavailable"));
 	}
 
 	/**

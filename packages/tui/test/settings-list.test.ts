@@ -45,6 +45,96 @@ describe("SettingsList", () => {
 		expect(changes).toEqual([["mode", "on"]]);
 	});
 
+	it("renders and searches display labels while change callbacks receive raw values", () => {
+		const changes: Array<[string, string]> = [];
+		const list = new SettingsList(
+			[
+				{
+					id: "mode",
+					label: "模式",
+					currentValue: "off",
+					values: ["off", "on"],
+					valueLabels: { off: "关闭", on: "开启" },
+				},
+			],
+			5,
+			testTheme,
+			(id, value) => changes.push([id, value]),
+			() => {},
+		);
+
+		expect(list.render(40)[0]).toContain("关闭");
+		list.handleInput("开");
+		expect(list.render(40).join("\n")).toContain("模式");
+		list.handleInput("\x1b");
+		list.handleInput("\n");
+
+		expect(changes).toEqual([["mode", "on"]]);
+		expect(list.render(40)[0]).toContain("开启");
+	});
+
+	it("renders injected search and navigation strings", () => {
+		const list = new SettingsList(
+			[
+				{ id: "alpha", label: "Alpha", currentValue: "on", values: ["on", "off"] },
+				{ id: "beta", label: "Beta", currentValue: "off", values: ["on", "off"] },
+			],
+			1,
+			testTheme,
+			() => {},
+			() => {},
+			{
+				strings: {
+					search: query => `  搜索：${query}`,
+					typeToSearch: "  输入文字搜索",
+					noMatching: "  没有匹配的设置",
+					defaultHint: jump => `修改 · ${jump}搜索 · 取消`,
+				},
+			},
+		);
+
+		const initial = list.render(60).join("\n");
+		expect(initial).toContain("  输入文字搜索");
+		expect(initial).toContain("  修改 · 搜索 · 取消");
+		list.handleInput("z");
+		const filtered = list.render(60).join("\n");
+		expect(filtered).toContain("  搜索：z");
+		expect(filtered).toContain("  没有匹配的设置");
+	});
+
+	it("renders the injected no-match hint under the no-match message", () => {
+		const list = new SettingsList(
+			[{ id: "alpha", label: "Alpha", currentValue: "on", values: ["on", "off"] }],
+			5,
+			testTheme,
+			() => {},
+			() => {},
+			{
+				strings: {
+					noMatching: "  没有匹配的设置",
+					noMatchHint: "  Backspace 编辑搜索 · Esc 取消",
+				},
+			},
+		);
+
+		list.handleInput("z");
+		const output = list.render(80).join("\n");
+		expect(output).toContain("  没有匹配的设置");
+		expect(output).toContain("Backspace 编辑搜索 · Esc 取消");
+		expect(output).not.toContain("Backspace to edit search");
+
+		// Without injected strings the English default hint still renders.
+		const defaultList = new SettingsList(
+			[{ id: "alpha", label: "Alpha", currentValue: "on", values: ["on", "off"] }],
+			5,
+			testTheme,
+			() => {},
+			() => {},
+		);
+		defaultList.handleInput("z");
+		expect(defaultList.render(80).join("\n")).toContain("Backspace to edit search · Esc to cancel");
+	});
+
 	it("passes changed state to item label and value renderers", () => {
 		const themed: SettingsListTheme = {
 			label: (text: string, _selected: boolean, changed: boolean) => (changed ? `[changed-label]${text}` : text),

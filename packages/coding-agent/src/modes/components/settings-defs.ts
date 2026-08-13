@@ -25,6 +25,8 @@ import {
 	type SubmenuOption,
 	TAB_GROUPS,
 } from "../../config/settings-schema";
+import { getLocaleRevision } from "../../i18n";
+import { localizeSettingUi } from "../../i18n/settings";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // UI Definition Types
@@ -157,8 +159,9 @@ function resolveOptions(ui: AnyUiMetadata): OptionList | "runtime" | undefined {
 }
 
 function pathToSettingDef(path: SettingPath): SettingDef | null {
-	const ui = getUi(path);
-	if (!ui) return null;
+	const rawUi = getUi(path);
+	if (!rawUi) return null;
+	const ui = localizeSettingUi(path, rawUi);
 
 	const schemaType = getType(path);
 	const condition = ui.condition ? CONDITIONS[ui.condition] : undefined;
@@ -219,12 +222,14 @@ function pathToSettingDef(path: SettingPath): SettingDef | null {
 // Public API
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Cache of generated definitions */
+/** Cache of generated definitions, invalidated when the UI locale changes. */
 let cachedDefs: SettingDef[] | null = null;
+let cachedDefsRevision = -1;
 
 /** Get all setting definitions with UI */
 export function getAllSettingDefs(): SettingDef[] {
-	if (cachedDefs) return cachedDefs;
+	const revision = getLocaleRevision();
+	if (cachedDefs && cachedDefsRevision === revision) return cachedDefs;
 
 	const defs: SettingDef[] = [];
 	for (const tab of SETTING_TABS) {
@@ -234,6 +239,7 @@ export function getAllSettingDefs(): SettingDef[] {
 		}
 	}
 	cachedDefs = defs;
+	cachedDefsRevision = revision;
 	return defs;
 }
 

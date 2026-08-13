@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [17.2.12-zh.1] - 2026-08-12
+
+### Added
+
+- Added injectable localized settings-list text and display labels while preserving raw values for callbacks, cycling, search, and persistence.
+
 ## [17.2.12] - 2026-08-08
 
 ### Fixed

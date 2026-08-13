@@ -78,6 +78,28 @@ describe("SelectList", () => {
 		expect(rendered[0]).toContain("Line one Line two Line three");
 	});
 
+	it("renders injected search strings", () => {
+		const list = new SelectList(
+			[
+				{ value: "alpha", label: "Alpha" },
+				{ value: "beta", label: "Beta" },
+			],
+			1,
+			testTheme,
+			{
+				strings: {
+					noMatches: "  没有匹配项",
+					search: query => `  搜索：${query}`,
+					typeToSearch: "  输入文字搜索",
+				},
+			},
+		);
+
+		expect(list.render(40)).toContain("  输入文字搜索");
+		list.handleInput("z");
+		expect(list.render(40)).toEqual(["  搜索：z", "  没有匹配项"]);
+	});
+
 	it("falls back to an ASCII cursor when a legacy theme omits symbols", () => {
 		const legacyTheme: SelectListTheme = { ...testTheme };
 		Reflect.deleteProperty(legacyTheme, "symbols");

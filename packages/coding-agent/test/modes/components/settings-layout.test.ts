@@ -7,6 +7,7 @@ import {
 	type SettingTab,
 	TAB_GROUPS,
 } from "@oh-my-pi/pi-coding-agent/config/settings-schema";
+import { resetI18nForTest, setLocale } from "@oh-my-pi/pi-coding-agent/i18n";
 import { getSettingsForTab } from "@oh-my-pi/pi-coding-agent/modes/components/settings-defs";
 
 interface UiShape {
@@ -18,10 +19,14 @@ describe("settings layout", () => {
 	beforeEach(async () => {
 		resetSettingsForTest();
 		await Settings.init({ inMemory: true });
+		// These tests pin the English schema metadata: run them under the `en`
+		// locale explicitly so they never drift with the zh-CN fork default.
+		setLocale("en");
 	});
 
 	afterEach(() => {
 		resetSettingsForTest();
+		resetI18nForTest();
 	});
 
 	it("every UI setting declares a group registered in TAB_GROUPS for its tab", () => {

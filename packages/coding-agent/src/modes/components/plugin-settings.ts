@@ -19,7 +19,7 @@ import {
 	Spacer,
 	Text,
 } from "@oh-my-pi/pi-tui";
-import { logger } from "@oh-my-pi/pi-utils";
+import { APP_NAME, logger } from "@oh-my-pi/pi-utils";
 import { clearPluginRootsAndCaches, resolveOrDefaultProjectRegistryPath } from "../../discovery/helpers";
 import { PluginManager } from "../../extensibility/plugins/manager";
 import type { InstalledPluginSummary } from "../../extensibility/plugins/marketplace";
@@ -31,6 +31,7 @@ import {
 	MarketplaceManager,
 } from "../../extensibility/plugins/marketplace";
 import type { InstalledPlugin, PluginSettingSchema } from "../../extensibility/plugins/types";
+import { t } from "../../i18n";
 import { getSelectListTheme, getSettingsListTheme, theme } from "../../modes/theme/theme";
 import { shortenPath } from "../../tools/render-utils";
 import { DynamicBorder } from "./dynamic-border";
@@ -112,16 +113,14 @@ export class PluginListComponent extends Container {
 
 		// Title
 		this.addChild(new DynamicBorder());
-		this.addChild(new Text(theme.bold(theme.fg("accent", "  Plugins")), 0, 0));
+		this.addChild(new Text(theme.bold(theme.fg("accent", `  ${t("settings.tabs.plugins")}`)), 0, 0));
 		this.addChild(new Spacer(1));
 
 		if (entries.length === 0) {
-			this.addChild(new Text(theme.fg("muted", "  No plugins installed"), 0, 0));
+			this.addChild(new Text(theme.fg("muted", t("plugin.list.empty")), 0, 0));
 			this.addChild(new Spacer(1));
-			this.addChild(new Text(theme.fg("dim", "  Install npm plugins:        omp plugin install <package>"), 0, 0));
-			this.addChild(
-				new Text(theme.fg("dim", "  Install marketplace plugins: omp plugin install <name>@<marketplace>"), 0, 0),
-			);
+			this.addChild(new Text(theme.fg("dim", t("plugin.list.installNpmHint", APP_NAME)), 0, 0));
+			this.addChild(new Text(theme.fg("dim", t("plugin.list.installMarketplaceHint", APP_NAME)), 0, 0));
 			this.addChild(new Spacer(1));
 			this.addChild(new DynamicBorder());
 
@@ -152,7 +151,7 @@ export class PluginListComponent extends Container {
 
 		this.addChild(this.#selectList);
 		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("dim", "  Enter to configure · Esc to go back"), 0, 0));
+		this.addChild(new Text(theme.fg("dim", t("plugin.list.hint")), 0, 0));
 		this.addChild(new DynamicBorder());
 	}
 
@@ -169,7 +168,7 @@ export class PluginListComponent extends Container {
 
 			let details = `${kindBadge} ${theme.sep.dot} v${p.version}`;
 			if (featureCount > 0) {
-				details += ` ${theme.sep.dot} ${enabledCount}/${featureCount} features`;
+				details += ` ${theme.sep.dot} ${t("plugin.list.featureCount", enabledCount, featureCount)}`;
 			}
 
 			return {
@@ -188,7 +187,7 @@ export class PluginListComponent extends Container {
 
 		let details = `${kindBadge} ${scopeTag} ${theme.sep.dot} v${version}`;
 		if (summary.shadowedBy) {
-			details += ` ${theme.sep.dot} shadowed by ${summary.shadowedBy}`;
+			details += ` ${theme.sep.dot} ${t("plugin.marketplace.shadowedBy", summary.shadowedBy)}`;
 		}
 
 		return {
@@ -252,10 +251,11 @@ export class PluginDetailComponent extends Container {
 		// Enable/disable toggle
 		items.push({
 			id: "__enabled__",
-			label: "Enabled",
-			description: "Enable or disable this plugin",
+			label: t("plugin.detail.enabled"),
+			description: t("plugin.detail.enabledDescription"),
 			currentValue: plugin.enabled ? "true" : "false",
 			values: ["true", "false"],
+			valueLabels: { true: t("settings.value.true"), false: t("settings.value.false") },
 		});
 
 		// Feature toggles
@@ -273,9 +273,10 @@ export class PluginDetailComponent extends Container {
 				items.push({
 					id: `feature:${featName}`,
 					label: `  ${featName}`,
-					description: feat.description || `Enable ${featName} feature`,
+					description: feat.description || t("plugin.detail.featureDescription", featName),
 					currentValue: isEnabled ? "true" : "false",
 					values: ["true", "false"],
+					valueLabels: { true: t("settings.value.true"), false: t("settings.value.false") },
 				});
 			}
 		}
@@ -283,29 +284,31 @@ export class PluginDetailComponent extends Container {
 		// Config settings
 		if (manifest.settings && Object.keys(manifest.settings).length > 0) {
 			const settings = await this.manager.getPluginSettings(plugin.name);
+			const notSet = t("plugin.detail.notSet");
 
 			for (const [key, schema] of Object.entries(manifest.settings)) {
 				const currentValue = settings[key] ?? schema.default;
-				const displayValue = schema.secret && currentValue ? "••••••••" : String(currentValue ?? "(not set)");
+				const displayValue = schema.secret && currentValue ? "••••••••" : String(currentValue ?? notSet);
 
 				if (schema.type === "boolean") {
 					items.push({
 						id: `config:${key}`,
 						label: `  ${key}`,
-						description: schema.description || `Configure ${key}`,
+						description: schema.description || t("plugin.detail.configDescription", key),
 						currentValue: currentValue ? "true" : "false",
 						values: ["true", "false"],
+						valueLabels: { true: t("settings.value.true"), false: t("settings.value.false") },
 					});
 				} else if (schema.type === "enum") {
 					items.push({
 						id: `config:${key}`,
 						label: `  ${key}`,
-						description: schema.description || `Configure ${key}`,
+						description: schema.description || t("plugin.detail.configDescription", key),
 						currentValue: String(currentValue ?? schema.default ?? ""),
 						submenu: (cv, done) =>
 							new ConfigEnumSubmenu(
 								key,
-								schema.description || `Select value for ${key}`,
+								schema.description || t("plugin.detail.selectValueDescription", key),
 								schema.values,
 								cv,
 								value => {
@@ -320,13 +323,13 @@ export class PluginDetailComponent extends Container {
 					items.push({
 						id: `config:${key}`,
 						label: `  ${key}`,
-						description: schema.description || `Configure ${key}`,
+						description: schema.description || t("plugin.detail.configDescription", key),
 						currentValue: displayValue,
 						submenu: (cv, done) =>
 							new ConfigInputSubmenu(
 								key,
 								schema,
-								cv === "(not set)" ? "" : cv,
+								cv === notSet ? "" : cv,
 								value => {
 									const parsed = schema.type === "number" ? Number(value) : value;
 									this.callbacks.onConfigChange(key, parsed);
@@ -367,11 +370,17 @@ export class PluginDetailComponent extends Container {
 				}
 			},
 			this.callbacks.onBack,
+			{
+				strings: {
+					noMatching: t("select.noMatchingSettings"),
+					noMatchHint: t("select.noMatchHint"),
+				},
+			},
 		);
 
 		this.addChild(this.#settingsList);
 		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("dim", "  Enter to edit · Esc to go back"), 0, 0));
+		this.addChild(new Text(theme.fg("dim", t("plugin.detail.hint")), 0, 0));
 		this.addChild(new DynamicBorder());
 	}
 
@@ -412,17 +421,20 @@ export class MarketplacePluginDetailComponent extends Container {
 		this.addChild(new Text(theme.bold(theme.fg("accent", `  ${plugin.id}`)), 0, 0));
 
 		const subtitleParts = [`[${plugin.scope}]`];
-		if (plugin.shadowedBy) subtitleParts.push(`${theme.status.shadowed} shadowed by ${plugin.shadowedBy}`);
+		if (plugin.shadowedBy) {
+			subtitleParts.push(`${theme.status.shadowed} ${t("plugin.marketplace.shadowedBy", plugin.shadowedBy)}`);
+		}
 		this.addChild(new Text(theme.fg("muted", `  ${subtitleParts.join(" ")}`), 0, 0));
 		this.addChild(new Spacer(1));
 
 		const items: SettingItem[] = [
 			{
 				id: "__enabled__",
-				label: "Enabled",
-				description: "Enable or disable this marketplace plugin",
+				label: t("plugin.detail.enabled"),
+				description: t("plugin.detail.marketplaceEnabledDescription"),
 				currentValue: enabled ? "true" : "false",
 				values: ["true", "false"],
+				valueLabels: { true: t("settings.value.true"), false: t("settings.value.false") },
 			},
 		];
 
@@ -441,6 +453,12 @@ export class MarketplacePluginDetailComponent extends Container {
 				}
 			},
 			this.callbacks.onBack,
+			{
+				strings: {
+					noMatching: t("select.noMatchingSettings"),
+					noMatchHint: t("select.noMatchHint"),
+				},
+			},
 		);
 
 		this.addChild(this.#settingsList);
@@ -448,23 +466,47 @@ export class MarketplacePluginDetailComponent extends Container {
 
 		// Read-only metadata. SettingsList rejects items without `values`/`submenu`,
 		// so we render the metadata as plain text rows beneath the toggle.
-		this.addChild(new Text(theme.fg("dim", `  version       ${entry?.version ?? "(unknown)"}`), 0, 0));
-		this.addChild(new Text(theme.fg("dim", `  scope         ${plugin.scope}`), 0, 0));
+		const unknown = t("plugin.marketplace.unknown");
 		this.addChild(
 			new Text(
-				theme.fg("dim", `  install path  ${entry?.installPath ? shortenPath(entry.installPath) : "(unknown)"}`),
+				theme.fg("dim", `  ${t("plugin.marketplace.versionLabel")}       ${entry?.version ?? unknown}`),
 				0,
 				0,
 			),
 		);
-		this.addChild(new Text(theme.fg("dim", `  installed at  ${entry?.installedAt ?? "(unknown)"}`), 0, 0));
-		this.addChild(new Text(theme.fg("dim", `  last updated  ${entry?.lastUpdated ?? "(unknown)"}`), 0, 0));
+		this.addChild(new Text(theme.fg("dim", `  ${t("plugin.marketplace.scopeLabel")}         ${plugin.scope}`), 0, 0));
+		this.addChild(
+			new Text(
+				theme.fg(
+					"dim",
+					`  ${t("plugin.marketplace.installPathLabel")}  ${entry?.installPath ? shortenPath(entry.installPath) : unknown}`,
+				),
+				0,
+				0,
+			),
+		);
+		this.addChild(
+			new Text(
+				theme.fg("dim", `  ${t("plugin.marketplace.installedAtLabel")}  ${entry?.installedAt ?? unknown}`),
+				0,
+				0,
+			),
+		);
+		this.addChild(
+			new Text(
+				theme.fg("dim", `  ${t("plugin.marketplace.lastUpdatedLabel")}  ${entry?.lastUpdated ?? unknown}`),
+				0,
+				0,
+			),
+		);
 		if (entry?.gitCommitSha) {
-			this.addChild(new Text(theme.fg("dim", `  git sha       ${entry.gitCommitSha}`), 0, 0));
+			this.addChild(
+				new Text(theme.fg("dim", `  ${t("plugin.marketplace.gitShaLabel")}       ${entry.gitCommitSha}`), 0, 0),
+			);
 		}
 
 		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("dim", "  Enter to toggle · Esc to go back"), 0, 0));
+		this.addChild(new Text(theme.fg("dim", t("plugin.marketplace.hint")), 0, 0));
 		this.addChild(new DynamicBorder());
 	}
 
@@ -513,7 +555,7 @@ class ConfigEnumSubmenu extends Container {
 
 		this.addChild(this.#selectList);
 		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("dim", "  Enter to select · Esc to cancel"), 0, 0));
+		this.addChild(new Text(theme.fg("dim", t("plugin.config.selectHint")), 0, 0));
 	}
 
 	handleInput(data: string): void {
@@ -543,7 +585,7 @@ class ConfigInputSubmenu extends Container {
 		}
 
 		// Type hint
-		let hint = `Type: ${schema.type}`;
+		let hint = t("plugin.config.typeHint", schema.type);
 		if (schema.type === "number") {
 			const numSchema = schema as { min?: number; max?: number };
 			if (numSchema.min !== undefined || numSchema.max !== undefined) {
@@ -571,7 +613,7 @@ class ConfigInputSubmenu extends Container {
 
 		this.addChild(this.#input);
 		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("dim", "  Enter to save · Esc to cancel"), 0, 0));
+		this.addChild(new Text(theme.fg("dim", t("plugin.config.saveHint")), 0, 0));
 	}
 
 	handleInput(data: string): void {

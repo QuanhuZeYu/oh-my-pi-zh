@@ -20,8 +20,12 @@ export interface SettingItem {
 	label: string;
 	/** Optional description shown when selected */
 	description?: string;
-	/** Current value to display (right side) */
+	/** Current raw value used for cycling, submenu selection, and change callbacks. */
 	currentValue: string;
+	/** Optional display-only value. Never passed to callbacks or submenus. */
+	displayValue?: string;
+	/** Display labels keyed by raw value; useful for localized enum choices. */
+	valueLabels?: Readonly<Record<string, string>>;
 	/** If provided, Enter/Space cycles through these values */
 	values?: string[];
 	/** If provided, Enter opens this submenu. Receives current value and done callback. */
@@ -76,16 +80,50 @@ export interface SettingsListOptions {
 	hint?: string;
 	/** Fixed split-sidebar width (columns incl. indent+gap); default derives from section names. */
 	sidebarWidth?: number;
+	/** Localized UI strings (fall back to English per-key). */
+	strings?: Partial<SettingsListStrings>;
 }
 
-/** Searchable text for a setting item: label, id, value, description, and cycle values. */
+/** Injectable UI strings for {@link SettingsList}; absent keys fall back to English. */
+export interface SettingsListStrings {
+	search: (query: string) => string;
+	typeToSearch: string;
+	noMatching: string;
+	/** Hint shown under the no-match message while a filter is active. */
+	noMatchHint: string;
+	jumpSectionsHint: string;
+	defaultHint: (jumpSectionsHint: string) => string;
+	otherSection: string;
+}
+
+const DEFAULT_SETTINGS_LIST_STRINGS: SettingsListStrings = {
+	search: (query: string) => `  Search: ${query}`,
+	typeToSearch: "  Type to search",
+	noMatching: "  No matching settings",
+	noMatchHint: "  Backspace to edit search · Esc to cancel",
+	jumpSectionsHint: "PgUp/PgDn to jump sections · ",
+	defaultHint: (jumpSectionsHint: string) =>
+		`Enter/Space to change · ${jumpSectionsHint}Type to search · Esc to cancel`,
+	otherSection: "Other",
+};
+
+/** Resolve the row value without changing the raw value used by interactions. */
+export function getSettingItemDisplayValue(item: SettingItem): string {
+	const rawValue = String(item.currentValue ?? "");
+	return item.valueLabels?.[rawValue] ?? item.displayValue ?? rawValue;
+}
+
+/** Searchable text for a setting item: label, id, raw/display values, description, and cycle values. */
 export function getSettingItemFilterText(item: SettingItem): string {
-	let text = `${item.label} ${item.id} ${item.currentValue}`;
+	let text = `${item.label} ${item.id} ${String(item.currentValue ?? "")} ${getSettingItemDisplayValue(item)}`;
 	if (item.description) {
 		text += ` ${item.description}`;
 	}
 	if (item.values) {
 		text += ` ${item.values.join(" ")}`;
+	}
+	if (item.valueLabels) {
+		text += ` ${Object.values(item.valueLabels).join(" ")}`;
 	}
 	return sanitizeSingleLine(text);
 }
@@ -409,7 +447,8 @@ export class SettingsList implements Component {
 
 	#renderSearchStatus(width: number): string {
 		const query = sanitizeSingleLine(this.#filterQuery);
-		const statusText = query ? `  Search: ${query}` : "  Type to search";
+		const strings = { ...DEFAULT_SETTINGS_LIST_STRINGS, ...this.#options.strings };
+		const statusText = query ? strings.search(query) : strings.typeToSearch;
 		return this.#theme.hint(truncateToWidth(statusText, width, Ellipsis.Omit));
 	}
 
@@ -498,7 +537,7 @@ export class SettingsList implements Component {
 		const labelPadded = item.label + padding(Math.max(0, maxLabelWidth - visibleWidth(item.label)));
 		const separator = "  ";
 		const valueMaxWidth = rowWidth - prefixWidth - maxLabelWidth - visibleWidth(separator) - 2;
-		const valuePlain = truncateToWidth(String(item.currentValue ?? ""), valueMaxWidth, Ellipsis.Omit);
+		const valuePlain = truncateToWidth(getSettingItemDisplayValue(item), valueMaxWidth, Ellipsis.Omit);
 		const hovered = !isSelected && this.#theme.hovered !== undefined && item.id === this.#hoveredItemId;
 		// De-emphasized rows (outside the active section) render as plain text
 		// under one dim wash so inner label/value colors don't fight it.
@@ -531,9 +570,10 @@ export class SettingsList implements Component {
 			if (this.#shouldRenderSearchStatus()) {
 				lines.push(this.#renderSearchStatus(width));
 			}
-			lines.push(this.#theme.hint("  No matching settings"));
+			const strings = { ...DEFAULT_SETTINGS_LIST_STRINGS, ...this.#options.strings };
+			lines.push(this.#theme.hint(strings.noMatching));
 			lines.push("");
-			lines.push(truncateToWidth(this.#theme.hint("  Backspace to edit search · Esc to cancel"), width));
+			lines.push(truncateToWidth(this.#theme.hint(strings.noMatchHint), width));
 			return lines;
 		}
 
@@ -612,8 +652,9 @@ export class SettingsList implements Component {
 		// Add hint (suppressed entirely when the host owns the footer)
 		if (this.#options.hint !== "") {
 			lines.push("");
-			const jumpHint = sections.length >= 2 ? "PgUp/PgDn to jump sections · " : "";
-			const hintText = this.#options.hint ?? `Enter/Space to change · ${jumpHint}Type to search · Esc to cancel`;
+			const strings = { ...DEFAULT_SETTINGS_LIST_STRINGS, ...this.#options.strings };
+			const jumpHint = sections.length >= 2 ? strings.jumpSectionsHint : "";
+			const hintText = this.#options.hint ?? strings.defaultHint(jumpHint);
 			lines.push(truncateToWidth(this.#theme.hint(`  ${hintText}`), width));
 		}
 
@@ -628,7 +669,9 @@ export class SettingsList implements Component {
 	 * both panes, falling back to the flat single-column layout.
 	 */
 	#renderSplitList(width: number, sections: SettingSection[]): string[] | null {
-		const sectionNames = sections.map(section => section.name || "Other");
+		const sectionNames = sections.map(
+			section => section.name || (this.#options.strings?.otherSection ?? DEFAULT_SETTINGS_LIST_STRINGS.otherSection),
+		);
 		let nameWidth = 0;
 		for (const name of sectionNames) nameWidth = Math.max(nameWidth, visibleWidth(name));
 		const sidebarWidth = this.#options.sidebarWidth ?? Math.min(22, nameWidth) + 4; // 2-space indent + 2-space gap

@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { resetI18nForTest, setLocale } from "@oh-my-pi/pi-coding-agent/i18n";
 import { SettingsSelectorComponent } from "@oh-my-pi/pi-coding-agent/modes/components/settings-selector";
 import { initTheme } from "@oh-my-pi/pi-coding-agent/modes/theme/theme";
 import { SEARCH_PROVIDER_CHOICES } from "@oh-my-pi/pi-coding-agent/web/search/types";
@@ -13,11 +14,15 @@ let geometryStub: { restore(): void } | undefined;
 beforeEach(async () => {
 	resetSettingsForTest();
 	await Settings.init({ inMemory: true });
+	// Pin the English catalog: the typed search queries and rendered row
+	// summaries assert English labels/values by design.
+	setLocale("en");
 	geometryStub = stubStdoutGeometry(120);
 });
 
 afterEach(() => {
 	resetSettingsForTest();
+	resetI18nForTest();
 	geometryStub?.restore();
 	geometryStub = undefined;
 });
