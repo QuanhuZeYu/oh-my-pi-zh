@@ -73,6 +73,7 @@ from robomp.git_ops import (
 from robomp.git_ops import (
     push as git_push,
 )
+from robomp.identity import APP_NAME
 from robomp.natives_cache import CacheHit, NativesCache
 from robomp.natives_cache import compute_key as natives_compute_key
 
@@ -508,7 +509,7 @@ def _prepare_slot_runtime_env(workspace: Workspace, slot_uid: int | None) -> dic
 
     for base in (xdg_data, xdg_state, xdg_cache):
         base.mkdir(parents=True, exist_ok=True)
-        (base / "omp").mkdir(parents=True, exist_ok=True)
+        (base / APP_NAME).mkdir(parents=True, exist_ok=True)
     bun_cache.mkdir(parents=True, exist_ok=True)
 
     return {
@@ -547,7 +548,7 @@ def _provision_runtime_dirs(ws_root: Path) -> None:
     for sub in ("data", "state", "cache"):
         base = xdg_root / sub
         base.mkdir(parents=True, exist_ok=True)
-        (base / "omp").mkdir(parents=True, exist_ok=True)
+        (base / APP_NAME).mkdir(parents=True, exist_ok=True)
     (xdg_root / "cache" / "bun-install").mkdir(parents=True, exist_ok=True)
 
 

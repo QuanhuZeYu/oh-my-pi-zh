@@ -916,9 +916,15 @@ class RpcClientTests(unittest.TestCase):
 
         self.assertEqual(decoded, frame)
 
+    def test_command_builder_defaults_to_fork_executable(self) -> None:
+        self.assertEqual(
+            RpcClient().command,
+            ("omp-zh", "--mode", "rpc", "--no-title"),
+        )
+
     def test_command_builder_supports_common_rpc_options(self) -> None:
         client = RpcClient(
-            executable="omp",
+            executable="custom-agent",
             model="openrouter/anthropic/claude-sonnet-4.6",
             cwd="/tmp/workspace",
             thinking="high",
@@ -934,7 +940,7 @@ class RpcClientTests(unittest.TestCase):
         self.assertEqual(
             client.command,
             (
-                "omp",
+                "custom-agent",
                 "--mode",
                 "rpc",
                 "--model",

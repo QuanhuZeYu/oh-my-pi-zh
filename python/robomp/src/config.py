@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from robomp.identity import APP_NAME
 
 ThinkingLevel = Literal["off", "low", "medium", "high", "xhigh", "max"]
 
@@ -85,7 +86,7 @@ class Settings(BaseSettings):
     # opening a PR — continue" reminder prompts into the same omp session.
     # Set to 0 to disable.
     task_completion_max_reminders: int = Field(2, alias="ROBOMP_TASK_COMPLETION_MAX_REMINDERS")
-    omp_command: str = Field("omp", alias="ROBOMP_OMP_COMMAND")
+    omp_command: str = Field(APP_NAME, alias="ROBOMP_OMP_COMMAND")
 
     # Graceful shutdown (Phase B). On SIGTERM the dispatcher stops claiming
     # new work, then waits up to `drain` seconds for in-flight events to
