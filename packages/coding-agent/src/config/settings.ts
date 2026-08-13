@@ -21,6 +21,7 @@ import {
 	getAgentDbPath,
 	getAgentDir,
 	getLastChangelogVersionPath,
+	getProjectAgentDir,
 	getProjectDir,
 	hasFsCode,
 	isEnoent,
@@ -36,6 +37,7 @@ import { invalidate as invalidateCapabilityFsCache } from "../capability/fs";
 import { type Settings as SettingsCapabilityItem, settingsCapability } from "../capability/settings";
 import type { ModelRole } from "../config/model-roles";
 import { loadCapability } from "../discovery";
+import { resetI18nForTest, setLocale } from "../i18n";
 import { isLightTheme, setAutoThemeMapping, setColorBlindMode, setSymbolPreset } from "../modes/theme/theme";
 import { AgentStorage } from "../session/agent-storage";
 import { AUTO_IMAGE_PROVIDER_ORDER, isImageProviderId } from "../tools/image-providers";
@@ -374,6 +376,24 @@ export class Settings {
 	/** Whether to persist changes */
 	#persist: boolean;
 
+	/**
+	 * Whether a mutation on this instance applies process-global side
+	 * effects: the {@link SETTING_HOOKS} table (locale, theme, provider
+	 * limits, credential redaction, worktree base, …) and the exported
+	 * change signals.
+	 *
+	 * - `"live"`: `set`/`override`/model-role edits apply the hooks and
+	 *   notify subscribers. Every instance built by {@link Settings.init},
+	 *   {@link Settings.loadIsolated} and {@link Settings.loadReadOnly}
+	 *   stays live (read-only loads just never sweep hooks on load).
+	 * - `"auxiliary"`: mutations update the values the instance serves and
+	 *   nothing else — silent, so an auxiliary settings view (subagent or
+	 *   plugin, {@link Settings.isolated}) or a cwd-scoped clone
+	 *   ({@link cloneForCwd}) can never reconfigure the host process or
+	 *   notify live subscribers.
+	 */
+	#hookPolicy: "live" | "auxiliary" = "live";
+
 	private constructor(options: SettingsOptions = {}) {
 		this.#cwd = path.normalize(options.cwd ?? getProjectDir());
 		this.#agentDir = path.normalize(options.agentDir ?? getAgentDir());
@@ -444,12 +464,18 @@ export class Settings {
 	/**
 	 * Create an in-memory settings instance without affecting the global singleton.
 	 * A supplied storage handle remains shared for runtime data while setting overrides stay non-persistent.
+	 *
+	 * The instance is auxiliary: mutating it updates the values it serves
+	 * (and any shared storage handle) but never fires the process-global
+	 * hooks or change signals a live instance would — used for subagent and
+	 * plugin auxiliary settings that must not reconfigure the host process.
 	 */
 	static isolated(
 		overrides: Partial<Record<SettingPath, unknown>> = {},
 		options: { storage?: AgentStorage | null } = {},
 	): Settings {
 		const instance = new Settings({ inMemory: true, overrides });
+		instance.#hookPolicy = "auxiliary";
 		instance.#storage = options.storage ?? null;
 		instance.#rebuildMerged();
 		return instance;
@@ -508,10 +534,18 @@ export class Settings {
 		const next = this.get(path);
 		this.#queueSave();
 
-		// Trigger hook if exists
-		const hook = SETTING_HOOKS[path];
-		if (hook) {
-			hook(next, prev);
+		// Trigger hook if exists. Hook failures must not abort the update: the
+		// value is already applied and the save queued, so a throwing hook
+		// would otherwise skip the change signal and crash the caller.
+		if (this.#hookPolicy === "live") {
+			const hook = SETTING_HOOKS[path];
+			if (hook) {
+				try {
+					hook(next, prev);
+				} catch (error) {
+					logger.warn("Settings: setting hook failed", { path, error: String(error) });
+				}
+			}
 		}
 		this.#fireEffectiveSettingChanged(path, next, prev);
 	}
@@ -552,6 +586,7 @@ export class Settings {
 
 	#fireEffectiveSettingChanged(path: SettingPath, value: unknown, prev: unknown): void {
 		if (Object.is(value, prev)) return;
+		if (this.#hookPolicy !== "live") return;
 		if (path === "statusLine.sessionAccent") {
 			statusLineSessionAccentSignal.fire();
 		}
@@ -610,6 +645,7 @@ export class Settings {
 			agentDir: this.#agentDir,
 			inMemory: !this.#persist,
 		});
+		cloned.#hookPolicy = "auxiliary";
 		cloned.#storage = this.#storage;
 		cloned.#configPath = this.#configPath;
 		cloned.#global = structuredClone(this.#global);
@@ -620,7 +656,6 @@ export class Settings {
 		cloned.#overlayShellPathSource = this.#overlayShellPathSource;
 		cloned.#overrides = this.#buildOriginalOverrides();
 		cloned.#rebuildMerged();
-		cloned.#fireAllHooks();
 		return cloned;
 	}
 
@@ -1245,7 +1280,7 @@ export class Settings {
 			// Capability discovery is best-effort; the native project config below
 			// remains authoritative for its model-role layer and must not be hidden.
 		}
-		const projectConfigPath = path.join(this.#cwd, ".omp", "config.yml");
+		const projectConfigPath = path.join(getProjectAgentDir(this.#cwd), MAIN_CONFIG_FILENAMES[0]);
 		const nativeProject = await this.#loadYaml(projectConfigPath);
 		this.#projectFileSettings = structuredClone(nativeProject);
 		const nativeModelRoles = getByPath(nativeProject, ["modelRoles"]);
@@ -2139,7 +2174,7 @@ export class Settings {
 	async #saveProjectNow(): Promise<void> {
 		if (this.#savesCancelled || !this.#persist || this.#modifiedProjectModelRoles.size === 0) return;
 
-		const projectConfigPath = path.join(this.#cwd, ".omp", "config.yml");
+		const projectConfigPath = path.join(getProjectAgentDir(this.#cwd), MAIN_CONFIG_FILENAMES[0]);
 		const modifiedModelRoles = [...this.#modifiedProjectModelRoles];
 		this.#modifiedProjectModelRoles.clear();
 
@@ -2199,6 +2234,7 @@ export class Settings {
 	}
 
 	#fireAllHooks(): void {
+		if (this.#hookPolicy !== "live") return;
 		for (const key of Object.keys(SETTING_HOOKS) as SettingPath[]) {
 			const hook = SETTING_HOOKS[key];
 			if (hook) {
@@ -2279,6 +2315,11 @@ class SettingSignal<A extends unknown[] = []> {
 }
 
 const SETTING_HOOKS: Partial<Record<SettingPath, SettingHook<any>>> = {
+	"tui.language": value => {
+		if (typeof value === "string") {
+			setLocale(value);
+		}
+	},
 	"theme.dark": value => {
 		if (typeof value === "string") {
 			setAutoThemeMapping("dark", value);
@@ -2412,6 +2453,9 @@ export function resetSettingsForTest(): void {
 	clearBoundSettingsMethods();
 	configureProviderMaxInFlightRequests(undefined);
 	configureCredentialRedaction(false);
+	// Restore the fork's default locale so a live `tui.language` mutation in
+	// one test cannot leak `en` into the rest of the suite.
+	resetI18nForTest();
 }
 
 /**

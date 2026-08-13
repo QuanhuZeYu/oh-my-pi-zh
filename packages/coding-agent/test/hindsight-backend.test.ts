@@ -8,12 +8,32 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { randomUUID } from "node:crypto";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { hindsightBackend, reloadMentalModelsForSession } from "@oh-my-pi/pi-coding-agent/hindsight/backend";
 import { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
 import type { HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
 import type { AgentSessionEventListener } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+
+/**
+ * Live in-memory settings for the routing-signal tests below.
+ * `Settings.isolated()` instances are auxiliary — they serve values but never
+ * fire process-global hooks or the hindsight scope change signal — so the
+ * bank-routing rebuild contract needs a live instance. A read-only load keeps
+ * it side-effect free (no storage, no persistence) while temp cwd/agentDir
+ * keep it away from any real user config.
+ */
+async function liveSettings(overrides: Parameters<typeof Settings.isolated>[0] = {}): Promise<Settings> {
+	return Settings.loadReadOnly({
+		inMemory: true,
+		cwd: path.join(os.tmpdir(), `hindsight-live-${randomUUID()}`),
+		agentDir: path.join(os.tmpdir(), `hindsight-live-agent-${randomUUID()}`),
+		overrides,
+	});
+}
 
 interface FakeSessionDeps {
 	sessionId: string | null;
@@ -115,8 +135,8 @@ describe("hindsightBackend.start", () => {
 			taskDepth: 0,
 		});
 
-		expect(session.getHindsightSessionState()).toBeDefined();
-		expect(session.getHindsightSessionState()?.bankId).toBeTruthy();
+		expect(session.getHindsightSessionState()?.bankId).toBe("omp-zh");
+		expect(session.getHindsightSessionState()?.config.retainContext).toBe("omp-zh");
 	});
 
 	it("rekeys state when the same AgentSession gets a new session id (resume/switch)", async () => {
@@ -588,7 +608,7 @@ describe("hindsightBackend live bank routing", () => {
 	// ("Minigames"). The bank-routing settings must re-resolve on `set`.
 	it("rebuilds the primary state when hindsight.bankId changes mid-session", async () => {
 		vi.spyOn(HindsightApi.prototype, "createBank").mockResolvedValue({} as never);
-		const settings = Settings.isolated({
+		const settings = await liveSettings({
 			"memory.backend": "hindsight",
 			"hindsight.apiUrl": "http://localhost:8888",
 			"hindsight.scoping": "global",
@@ -626,7 +646,7 @@ describe("hindsightBackend live bank routing", () => {
 	// scope mode also reshapes the bank id / tag filters and must rebuild.
 	it("rebuilds the primary state when hindsight.scoping changes mid-session", async () => {
 		vi.spyOn(HindsightApi.prototype, "createBank").mockResolvedValue({} as never);
-		const settings = Settings.isolated({
+		const settings = await liveSettings({
 			"memory.backend": "hindsight",
 			"hindsight.apiUrl": "http://localhost:8888",
 		});
@@ -642,7 +662,7 @@ describe("hindsightBackend live bank routing", () => {
 		});
 
 		const initial = session.getHindsightSessionState();
-		expect(initial?.bankId).toBe("omp");
+		expect(initial?.bankId).toBe("omp-zh");
 		expect(initial?.retainTags).toBeUndefined();
 
 		settings.set("hindsight.scoping", "per-project");
@@ -650,7 +670,7 @@ describe("hindsightBackend live bank routing", () => {
 
 		const next = session.getHindsightSessionState();
 		expect(next).toBeDefined();
-		expect(next?.bankId).toBe("omp-proj");
+		expect(next?.bankId).toBe("omp-zh-proj");
 		expect(next).not.toBe(initial);
 	});
 
@@ -690,7 +710,7 @@ describe("hindsightBackend live bank routing", () => {
 	it("rebuilds when hindsight.bankId is reset to blank after a non-empty value", async () => {
 		const retainBatchSpy = vi.spyOn(HindsightApi.prototype, "retainBatch").mockResolvedValue({} as never);
 		vi.spyOn(HindsightApi.prototype, "createBank").mockResolvedValue({} as never);
-		const settings = Settings.isolated({
+		const settings = await liveSettings({
 			"memory.backend": "hindsight",
 			"hindsight.apiUrl": "http://localhost:8888",
 		});
@@ -716,24 +736,24 @@ describe("hindsightBackend live bank routing", () => {
 		const next = session.getHindsightSessionState();
 		expect(next).toBeDefined();
 		expect(next).not.toBe(initial);
-		// With scoping=per-project the base falls back to the default ("omp"),
+		// With scoping=per-project the base falls back to the default ("omp-zh"),
 		// so the reset bank id picks up the project suffix from cwd.
-		expect(next?.bankId).toBe("omp-_NEW_XenGameKit");
+		expect(next?.bankId).toBe("omp-zh-_NEW_XenGameKit");
 
 		next!.enqueueRetain("post-reset fact", "reset routing");
 		await next!.flushRetainQueue();
 
 		expect(retainBatchSpy).toHaveBeenCalledTimes(1);
-		expect(retainBatchSpy.mock.calls[0][0]).toBe("omp-_NEW_XenGameKit");
+		expect(retainBatchSpy.mock.calls[0][0]).toBe("omp-zh-_NEW_XenGameKit");
 	});
 
 	// Companion case: when `hindsight.scoping` is `global`, clearing the
-	// non-empty bankId should restore the bare `omp` default — the operator's
+	// non-empty bankId should restore the bare `omp-zh` default — the operator's
 	// stated expectation in the live repro from #1902.
-	it("routes future retains to the bare omp bank when bankId is cleared in global scoping", async () => {
+	it("routes future retains to the bare omp-zh bank when bankId is cleared in global scoping", async () => {
 		const retainBatchSpy = vi.spyOn(HindsightApi.prototype, "retainBatch").mockResolvedValue({} as never);
 		vi.spyOn(HindsightApi.prototype, "createBank").mockResolvedValue({} as never);
-		const settings = Settings.isolated({
+		const settings = await liveSettings({
 			"memory.backend": "hindsight",
 			"hindsight.apiUrl": "http://localhost:8888",
 		});
@@ -754,19 +774,19 @@ describe("hindsightBackend live bank routing", () => {
 		await Bun.sleep(0);
 
 		const next = session.getHindsightSessionState();
-		expect(next?.bankId).toBe("omp");
+		expect(next?.bankId).toBe("omp-zh");
 
 		next!.enqueueRetain("post-reset global fact");
 		await next!.flushRetainQueue();
 
 		expect(retainBatchSpy).toHaveBeenCalledTimes(1);
-		expect(retainBatchSpy.mock.calls[0][0]).toBe("omp");
+		expect(retainBatchSpy.mock.calls[0][0]).toBe("omp-zh");
 	});
 
 	it("coalesces synchronous routing hooks so rebuilt states do not leak agent listeners", async () => {
 		const retainSpy = vi.spyOn(HindsightApi.prototype, "retain").mockResolvedValue({} as never);
 		vi.spyOn(HindsightApi.prototype, "createBank").mockResolvedValue({} as never);
-		const settings = Settings.isolated({
+		const settings = await liveSettings({
 			"memory.backend": "hindsight",
 			"hindsight.apiUrl": "http://localhost:8888",
 			"hindsight.retainEveryNTurns": 1,

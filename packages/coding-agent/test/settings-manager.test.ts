@@ -4,23 +4,29 @@ import * as path from "node:path";
 import { Effort } from "@oh-my-pi/pi-ai";
 import { clearCustomApis } from "@oh-my-pi/pi-ai/api-registry";
 import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
+import * as transformMessages from "@oh-my-pi/pi-ai/providers/transform-messages";
+import * as piAiStream from "@oh-my-pi/pi-ai/stream";
 import { __providerInFlightForTesting, streamSimple } from "@oh-my-pi/pi-ai/stream";
 import type { Context } from "@oh-my-pi/pi-ai/types";
 import {
 	getDefault,
 	getEnumValues,
 	onAppendOnlyModeChanged,
+	onModelRolesChanged,
 	onStatusLineSessionAccentChanged,
 	resetSettingsForTest,
 	type SettingPath,
 	Settings,
 } from "@oh-my-pi/pi-coding-agent/config/settings";
+import * as themeModule from "@oh-my-pi/pi-coding-agent/modes/theme/theme";
 import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
 import { AUTO_IMAGE_PROVIDER_ORDER } from "@oh-my-pi/pi-coding-agent/tools/image-providers";
 import { SEARCH_PROVIDER_ORDER } from "@oh-my-pi/pi-coding-agent/web/search/types";
+import * as piUtils from "@oh-my-pi/pi-utils";
 import { getProjectAgentDir, TempDir } from "@oh-my-pi/pi-utils";
 import * as fileLock from "@oh-my-pi/pi-utils/file-lock";
 import { YAML } from "bun";
+import { getLocale } from "../src/i18n";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 
 function context(): Context {
@@ -113,6 +119,20 @@ describe("Settings", () => {
 			const savedSettings = YAML.parse(await Bun.file(yamlConfigPath).text()) as Record<string, unknown>;
 			expect(savedSettings.setupVersion).toBe(2);
 			expect(await Bun.file(getConfigPath()).exists()).toBe(false);
+		});
+
+		it("does not let an auxiliary cwd clone change the process locale", async () => {
+			const otherProject = tempDir.join("other-project");
+			fs.mkdirSync(getProjectAgentDir(otherProject), { recursive: true });
+			await Bun.write(path.join(getProjectAgentDir(otherProject), "config.yml"), "tui:\n  language: en\n");
+
+			const settings = await Settings.init({ cwd: projectDir, agentDir });
+			expect(getLocale()).toBe("zh-CN");
+
+			const cloned = await settings.cloneForCwd(otherProject);
+
+			expect(cloned.get("tui.language")).toBe("en");
+			expect(getLocale()).toBe("zh-CN");
 		});
 
 		it("creates config.yml for new persisted settings when no main config exists", async () => {
@@ -252,7 +272,7 @@ describe("Settings", () => {
 
 		it("backs up a corrupted project config and retains the pending project role for retry", async () => {
 			await writeSettings({});
-			const projectConfigPath = path.join(projectDir, ".omp", "config.yml");
+			const projectConfigPath = path.join(projectDir, ".omp-zh", "config.yml");
 			await Bun.write(
 				projectConfigPath,
 				YAML.stringify({ modelRoles: { default: "keep/default" }, custom: { keep: true } }, null, 2),
@@ -280,18 +300,21 @@ describe("Settings", () => {
 			expect(await Bun.file(backupPath).text()).toBe(corrupted);
 		});
 
-		it("preserves a symlinked main config while atomically updating its target", async () => {
-			const managedConfigPath = tempDir.join("managed-config.yml");
-			await Bun.write(managedConfigPath, YAML.stringify({ setupVersion: 1 }, null, 2));
-			await fs.promises.symlink(managedConfigPath, getConfigPath(), "file");
+		it.skipIf(process.platform === "win32")(
+			"preserves a symlinked main config while atomically updating its target",
+			async () => {
+				const managedConfigPath = tempDir.join("managed-config.yml");
+				await Bun.write(managedConfigPath, YAML.stringify({ setupVersion: 1 }, null, 2));
+				await fs.promises.symlink(managedConfigPath, getConfigPath(), "file");
 
-			const settings = await Settings.init({ cwd: projectDir, agentDir });
-			settings.set("setupVersion", 2);
-			await settings.flush();
+				const settings = await Settings.init({ cwd: projectDir, agentDir });
+				settings.set("setupVersion", 2);
+				await settings.flush();
 
-			expect(fs.lstatSync(getConfigPath()).isSymbolicLink()).toBe(true);
-			expect(YAML.parse(await Bun.file(managedConfigPath).text())).toEqual({ setupVersion: 2 });
-		});
+				expect(fs.lstatSync(getConfigPath()).isSymbolicLink()).toBe(true);
+				expect(YAML.parse(await Bun.file(managedConfigPath).text())).toEqual({ setupVersion: 2 });
+			},
+		);
 
 		it("falls back to move-aside replacement when Windows reports EPERM", async () => {
 			await writeSettings({ setupVersion: 1 });
@@ -345,7 +368,7 @@ describe("Settings", () => {
 
 		it("leaves an unreadable project config untouched and retains its pending role", async () => {
 			await writeSettings({});
-			const projectConfigPath = path.join(projectDir, ".omp", "config.yml");
+			const projectConfigPath = path.join(projectDir, ".omp-zh", "config.yml");
 			const original = YAML.stringify({ modelRoles: { default: "keep/default" }, custom: { keep: true } }, null, 2);
 			await Bun.write(projectConfigPath, original);
 			const settings = await Settings.init({ cwd: projectDir, agentDir });
@@ -371,7 +394,7 @@ describe("Settings", () => {
 			const malformed = 'modelRoles:\n  default: "unterminated\n';
 			await Promise.all([
 				Bun.write(getConfigPath(), malformed),
-				Bun.write(path.join(projectDir, ".omp", "config.yml"), malformed),
+				Bun.write(path.join(projectDir, ".omp-zh", "config.yml"), malformed),
 			]);
 			const unhandled: unknown[] = [];
 			const onUnhandled = (reason: unknown): void => {
@@ -383,7 +406,7 @@ describe("Settings", () => {
 				expect(unhandled).toEqual([]);
 				expect(fs.readdirSync(agentDir).some(name => name.startsWith("config.yml.broken-"))).toBe(true);
 				expect(
-					fs.readdirSync(path.join(projectDir, ".omp")).some(name => name.startsWith("config.yml.broken-")),
+					fs.readdirSync(path.join(projectDir, ".omp-zh")).some(name => name.startsWith("config.yml.broken-")),
 				).toBe(true);
 			} finally {
 				process.removeListener("unhandledRejection", onUnhandled);
@@ -516,40 +539,42 @@ describe("Settings", () => {
 	});
 
 	describe("statusLine.sessionAccent hooks", () => {
-		it("notifies subscribers only when the effective value changes", () => {
-			const isolated = Settings.isolated();
+		it("notifies subscribers only when the effective value changes", async () => {
+			// Isolated instances are auxiliary (silent); signal semantics are a
+			// live-instance contract, so drive them through a live in-memory init.
+			const live = await Settings.init({ cwd: projectDir, agentDir, inMemory: true });
 			const values: boolean[] = [];
 			const unsubscribe = onStatusLineSessionAccentChanged(() => {
-				values.push(isolated.get("statusLine.sessionAccent"));
+				values.push(live.get("statusLine.sessionAccent"));
 			});
 
 			try {
-				isolated.set("statusLine.sessionAccent", true);
+				live.set("statusLine.sessionAccent", true);
 				expect(values).toEqual([]);
 
-				isolated.set("statusLine.sessionAccent", false);
+				live.set("statusLine.sessionAccent", false);
 				expect(values).toEqual([false]);
 
-				isolated.override("statusLine.sessionAccent", false);
+				live.override("statusLine.sessionAccent", false);
 				expect(values).toEqual([false]);
 
-				isolated.override("statusLine.sessionAccent", true);
+				live.override("statusLine.sessionAccent", true);
 				expect(values).toEqual([false, true]);
 
-				isolated.clearOverride("statusLine.sessionAccent");
+				live.clearOverride("statusLine.sessionAccent");
 				expect(values).toEqual([false, true, false]);
 			} finally {
 				unsubscribe();
 			}
 
-			isolated.set("statusLine.sessionAccent", true);
+			live.set("statusLine.sessionAccent", true);
 			expect(values).toEqual([false, true, false]);
 		});
 	});
 
 	describe("provider.appendOnlyContext hooks", () => {
-		it("isolates a throwing listener so the rest still receive the value", () => {
-			const isolated = Settings.isolated();
+		it("isolates a throwing listener so the rest still receive the value", async () => {
+			const live = await Settings.init({ cwd: projectDir, agentDir, inMemory: true });
 			const received: string[] = [];
 			const unsubscribeThrower = onAppendOnlyModeChanged(() => {
 				throw new Error("boom");
@@ -559,11 +584,177 @@ describe("Settings", () => {
 			});
 
 			try {
-				expect(() => isolated.set("provider.appendOnlyContext", "on")).not.toThrow();
+				expect(() => live.set("provider.appendOnlyContext", "on")).not.toThrow();
 				expect(received).toEqual(["on"]);
 			} finally {
 				unsubscribeThrower();
 				unsubscribeOk();
+			}
+		});
+	});
+
+	describe("throwing setting hooks", () => {
+		it("isolates a throwing hook: the value applies, the save persists, and the set completes", async () => {
+			const live = await Settings.init({ cwd: projectDir, agentDir });
+			// `providers.maxInFlightRequests` is hooked to
+			// configureProviderMaxInFlightRequests; make the hook throw after
+			// the value is applied and the save queued.
+			const configure = vi.spyOn(piAiStream, "configureProviderMaxInFlightRequests").mockImplementation(() => {
+				throw new Error("hook boom");
+			});
+
+			try {
+				expect(() => live.set("providers.maxInFlightRequests", { openai: 3 })).not.toThrow();
+				expect(live.get("providers.maxInFlightRequests")).toEqual({ openai: 3 });
+
+				await live.flush();
+				const saved = await readSettings();
+				expect((saved.providers as { maxInFlightRequests?: unknown } | undefined)?.maxInFlightRequests).toEqual({
+					openai: 3,
+				});
+			} finally {
+				configure.mockRestore();
+			}
+		});
+	});
+
+	describe("auxiliary cwd clone side-effect isolation", () => {
+		it("does not fire process-global setting hooks when the clone is mutated", async () => {
+			const otherProject = tempDir.join("other-project");
+			fs.mkdirSync(getProjectAgentDir(otherProject), { recursive: true });
+			const worktreeBase = tempDir.join("worktrees");
+
+			const settings = await Settings.init({ cwd: projectDir, agentDir });
+			const cloned = await settings.cloneForCwd(otherProject);
+
+			// Install spies after init/clone so the startup hook sweep is not recorded.
+			const setAutoThemeMapping = vi.spyOn(themeModule, "setAutoThemeMapping");
+			const setSymbolPreset = vi.spyOn(themeModule, "setSymbolPreset");
+			const setColorBlindMode = vi.spyOn(themeModule, "setColorBlindMode");
+			const configureCredentialRedaction = vi.spyOn(transformMessages, "configureCredentialRedaction");
+			const configureProviderMaxInFlightRequests = vi.spyOn(piAiStream, "configureProviderMaxInFlightRequests");
+			const setWorktreesDir = vi.spyOn(piUtils, "setWorktreesDir");
+			let appendOnlyFires = 0;
+			const unsubscribeAppendOnly = onAppendOnlyModeChanged(() => {
+				appendOnlyFires++;
+			});
+
+			try {
+				cloned.set("tui.language", "en");
+				cloned.set("theme.dark", "anthracite");
+				cloned.set("symbolPreset", "nerd");
+				cloned.set("colorBlindMode", true);
+				cloned.set("secrets.enabled", true);
+				cloned.set("providers.maxInFlightRequests", { openai: 3 });
+				cloned.set("worktree.base", worktreeBase);
+				cloned.set("provider.appendOnlyContext", "on");
+
+				expect(cloned.get("tui.language")).toBe("en");
+				expect(cloned.get("theme.dark")).toBe("anthracite");
+				expect(cloned.get("symbolPreset")).toBe("nerd");
+				expect(cloned.get("colorBlindMode")).toBe(true);
+				expect(cloned.get("secrets.enabled")).toBe(true);
+				expect(cloned.get("providers.maxInFlightRequests")).toEqual({ openai: 3 });
+				expect(cloned.get("worktree.base")).toBe(worktreeBase);
+				expect(cloned.get("provider.appendOnlyContext")).toBe("on");
+
+				expect(getLocale()).toBe("zh-CN");
+				expect(setAutoThemeMapping).not.toHaveBeenCalled();
+				expect(setSymbolPreset).not.toHaveBeenCalled();
+				expect(setColorBlindMode).not.toHaveBeenCalled();
+				expect(configureCredentialRedaction).not.toHaveBeenCalled();
+				expect(configureProviderMaxInFlightRequests).not.toHaveBeenCalled();
+				expect(setWorktreesDir).not.toHaveBeenCalled();
+				expect(appendOnlyFires).toBe(0);
+
+				// The live instance still applies the same hooks.
+				settings.set("tui.language", "en");
+				expect(getLocale()).toBe("en");
+				settings.set("secrets.enabled", true);
+				expect(configureCredentialRedaction).toHaveBeenCalledWith(true);
+			} finally {
+				unsubscribeAppendOnly();
+			}
+		});
+
+		it("does not notify process-global change signals when the clone is mutated", async () => {
+			const otherProject = tempDir.join("other-project");
+			fs.mkdirSync(getProjectAgentDir(otherProject), { recursive: true });
+
+			const settings = await Settings.init({ cwd: projectDir, agentDir });
+			const cloned = await settings.cloneForCwd(otherProject);
+
+			let accentFires = 0;
+			let roleFires = 0;
+			const unsubscribeAccent = onStatusLineSessionAccentChanged(() => {
+				accentFires++;
+			});
+			const unsubscribeRoles = onModelRolesChanged(() => {
+				roleFires++;
+			});
+
+			try {
+				cloned.override("statusLine.sessionAccent", false);
+				cloned.set("modelRoles", { default: "anthropic/claude-sonnet-4-5" });
+				cloned.override("modelRoles", { default: "anthropic/claude-sonnet-4-5" });
+				cloned.clearOverride("modelRoles");
+
+				expect(accentFires).toBe(0);
+				expect(roleFires).toBe(0);
+				expect(cloned.get("statusLine.sessionAccent")).toBe(false);
+				expect(cloned.get("modelRoles")).toEqual({ default: "anthropic/claude-sonnet-4-5" });
+
+				// The live instance still notifies subscribers.
+				settings.override("statusLine.sessionAccent", false);
+				settings.override("modelRoles", { default: "anthropic/claude-sonnet-4-5" });
+				expect(accentFires).toBe(1);
+				expect(roleFires).toBe(1);
+			} finally {
+				unsubscribeAccent();
+				unsubscribeRoles();
+			}
+		});
+	});
+
+	describe("isolated settings side-effect isolation", () => {
+		it("updates served values but fires neither process-global hooks nor change signals", () => {
+			const isolated = Settings.isolated();
+			const setAutoThemeMapping = vi.spyOn(themeModule, "setAutoThemeMapping");
+			const configureCredentialRedaction = vi.spyOn(transformMessages, "configureCredentialRedaction");
+			const configureProviderMaxInFlightRequests = vi.spyOn(piAiStream, "configureProviderMaxInFlightRequests");
+			let accentFires = 0;
+			let roleFires = 0;
+			const unsubscribeAccent = onStatusLineSessionAccentChanged(() => {
+				accentFires++;
+			});
+			const unsubscribeRoles = onModelRolesChanged(() => {
+				roleFires++;
+			});
+
+			try {
+				isolated.set("tui.language", "en");
+				isolated.set("theme.dark", "anthracite");
+				isolated.set("secrets.enabled", true);
+				isolated.set("providers.maxInFlightRequests", { openai: 3 });
+				isolated.set("statusLine.sessionAccent", false);
+				isolated.set("modelRoles", { default: "anthropic/claude-sonnet-4-5" });
+
+				expect(isolated.get("tui.language")).toBe("en");
+				expect(isolated.get("theme.dark")).toBe("anthracite");
+				expect(isolated.get("secrets.enabled")).toBe(true);
+				expect(isolated.get("providers.maxInFlightRequests")).toEqual({ openai: 3 });
+				expect(isolated.get("statusLine.sessionAccent")).toBe(false);
+				expect(isolated.get("modelRoles")).toEqual({ default: "anthropic/claude-sonnet-4-5" });
+
+				expect(getLocale()).toBe("zh-CN");
+				expect(setAutoThemeMapping).not.toHaveBeenCalled();
+				expect(configureCredentialRedaction).not.toHaveBeenCalled();
+				expect(configureProviderMaxInFlightRequests).not.toHaveBeenCalled();
+				expect(accentFires).toBe(0);
+				expect(roleFires).toBe(0);
+			} finally {
+				unsubscribeAccent();
+				unsubscribeRoles();
 			}
 		});
 	});
@@ -1358,7 +1549,15 @@ describe("Settings", () => {
 
 		describe("provider request limits", () => {
 			it("uses the effective merged value when configuring hooks", async () => {
-				const settings = Settings.isolated({ "providers.maxInFlightRequests": { openai: 1 } });
+				// Live instance: the hook must be fed the effective merged value
+				// (the runtime override wins over the #global write), so a
+				// limit-1 override still gates the second concurrent request.
+				const settings = await Settings.init({
+					cwd: projectDir,
+					agentDir,
+					inMemory: true,
+					overrides: { "providers.maxInFlightRequests": { openai: 1 } },
+				});
 				__providerInFlightForTesting.setRoot(tempDir.join("provider-inflight"));
 				registerMockApi();
 				const firstStarted = Promise.withResolvers<void>();

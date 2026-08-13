@@ -15,6 +15,7 @@ import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/
 import { getThemeByName, setThemeInstance } from "@oh-my-pi/pi-coding-agent/modes/theme/theme";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import type { ResolvedRoleModel } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
 import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking";
 import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
@@ -29,6 +30,10 @@ beforeEach(async () => {
 afterEach(() => {
 	restoreSettingsTestState(settingsState);
 	settingsState = undefined;
+	// Tests that load persisted Settings open an AgentStorage singleton whose
+	// handle keeps the temp agent.db locked on Windows; close it so later
+	// tests never reuse a stale instance.
+	AgentStorage.resetInstance();
 });
 
 describe("selector setting side effects", () => {
@@ -536,8 +541,8 @@ describe("selector setting side effects", () => {
 		const globalSelector = `${globalModel.provider}/${globalModel.id}`;
 		const testDir = path.join(os.tmpdir(), `selector-runtime-identical-${Snowflake.next()}`);
 		const projectDir = path.join(testDir, "project");
-		fs.mkdirSync(path.join(projectDir, ".omp"), { recursive: true });
-		fs.writeFileSync(path.join(projectDir, ".omp", "config.yml"), `modelRoles:\n  default: ${projectSelector}\n`);
+		fs.mkdirSync(path.join(projectDir, ".omp-zh"), { recursive: true });
+		fs.writeFileSync(path.join(projectDir, ".omp-zh", "config.yml"), `modelRoles:\n  default: ${projectSelector}\n`);
 
 		try {
 			const settings = await Settings.loadIsolated({
@@ -732,7 +737,7 @@ describe("selector setting side effects", () => {
 				expect(settings.getGlobalModelRole("default")).toBeUndefined();
 				expect(settings.getModelRole("default")).toBe(overlaySelector);
 				expect(settings.getModelRoleProvenance("default")).toBe("overlay");
-				expect(await Bun.file(path.join(projectDir, ".omp", "config.yml")).text()).toContain(
+				expect(await Bun.file(path.join(projectDir, ".omp-zh", "config.yml")).text()).toContain(
 					`default: ${projectSelector}`,
 				);
 				expect(setModel).not.toHaveBeenCalled();
@@ -755,6 +760,9 @@ describe("selector setting side effects", () => {
 				hub.dispose();
 			}
 		} finally {
+			// The persisted load opened an AgentStorage singleton on testDir; its
+			// handle must close before the directory can be removed on Windows.
+			AgentStorage.resetInstance();
 			if (fs.existsSync(testDir)) removeSyncWithRetries(testDir);
 		}
 	});
