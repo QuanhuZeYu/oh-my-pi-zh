@@ -98,6 +98,10 @@ describe("Z.AI web search provider", () => {
 			"notifications/initialized",
 			"tools/call",
 		]);
+		expect((capturedRequests[0]?.body.params as { clientInfo?: unknown } | undefined)?.clientInfo).toEqual({
+			name: "omp-zh-coding-agent",
+			version: "1.0.0",
+		});
 		expect(capturedRequests[0]?.headers.get("Authorization")).toBe("Bearer zai-test-key");
 		expect(capturedRequests[1]?.headers.get("Mcp-Session-Id")).toBe("zai-session-1");
 		expect(capturedRequests[2]?.headers.get("Mcp-Session-Id")).toBe("zai-session-1");

@@ -1,7 +1,7 @@
 {
-	"name": "omp collab",
-	"short_name": "omp collab",
-	"description": "Live guest client for omp collab sessions: streaming transcript, tool cards, subagent panel, and a composer that prompts the host agent — end-to-end encrypted.",
+	"name": "OMP-ZH collab",
+	"short_name": "OMP-ZH",
+	"description": "End-to-end encrypted browser guest client for OMP-ZH collaboration sessions.",
 	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",

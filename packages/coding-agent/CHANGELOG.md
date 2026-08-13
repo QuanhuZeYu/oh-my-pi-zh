@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [17.2.12-zh.1] - 2026-08-12
+
+### Added
+
+- Added a complete Simplified Chinese interface catalog with runtime language switching and localized settings metadata.
+
+### Changed
+
+- Renamed the standalone CLI, release assets, runtime state, and project configuration directory to `omp-zh` and `.omp-zh`.
+- Moved release discovery, installation, and updates to the `QuanhuZeYu/oh-my-pi-zh` GitHub repository.
+- Removed default Auto-QA, collaboration relay, and session sharing endpoints; outbound services now require explicit configuration.
+
 ## [17.2.12] - 2026-08-08
 
 ### Fixed

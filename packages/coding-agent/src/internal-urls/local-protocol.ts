@@ -29,6 +29,7 @@ function toLocalValidationError(error: unknown): Error {
 	return new Error(message.replace("skill://", "local://"));
 }
 const WINDOWS_LOCAL_ROOT_MAX_CHARS = 180;
+const LOCAL_TEMP_ROOT_NAME = "omp-zh-local";
 
 function safeSessionId(options: LocalProtocolOptions): string {
 	const raw = options.getSessionId?.() ?? "session";
@@ -40,7 +41,7 @@ function shortLocalRoot(options: LocalProtocolOptions): string {
 	// Derive the short root from the stable session id, never the artifact path,
 	// so `SessionManager.moveTo()` and the resume-after-move flow keep finding
 	// the same `local://` directory the session wrote pre-move.
-	return path.join(os.tmpdir(), "omp-local", safeSessionId(options));
+	return path.join(os.tmpdir(), LOCAL_TEMP_ROOT_NAME, safeSessionId(options));
 }
 
 function getContentType(filePath: string): InternalResource["contentType"] {
@@ -250,7 +251,7 @@ export function resolveLocalRoot(options: LocalProtocolOptions, platform: NodeJS
 		return candidate;
 	}
 
-	return path.join(os.tmpdir(), "omp-local", safeSessionId(options));
+	return path.join(os.tmpdir(), LOCAL_TEMP_ROOT_NAME, safeSessionId(options));
 }
 
 /** Resolve a local:// URL to an on-disk path under the active session's local root. */

@@ -18,7 +18,9 @@ const MAX_IMAGE_SIZE = MAX_IMAGE_INPUT_BYTES;
 const PDF_IMAGE_PLACEHOLDER_RE = /<!--\s*image:\s*([^\s<>]+)(.*?)-->/g;
 const PDF_IMAGE_MEMBER_RE = /^(.*\.pdf):(.*)$/i;
 const PDF_IMAGE_MEMBER_EXTENSION_RE = /\.png$/i;
-const PDF_IMAGE_CACHE_BASENAME_MAX_LENGTH = 96;
+const PDF_IMAGE_CACHE_BASENAME_MAX_LENGTH = 48;
+const PDF_IMAGE_CACHE_NAMESPACE = "omp-zh-read-pdf-images";
+const PDF_IMAGE_CACHE_VERSION = "markit-v1";
 
 interface PdfImageSnapshot {
 	directory: string;
@@ -62,18 +64,23 @@ function pdfImageCacheDir(session: ToolSession, absolutePdfPath: string, content
 	let root = artifactsDir ?? undefined;
 	if (root === undefined) {
 		const sessionFile = session.getSessionFile();
-		root = sessionFile?.endsWith(".jsonl") ? sessionFile.slice(0, -6) : path.join(os.tmpdir(), "omp-read-pdf-images");
+		root = sessionFile?.endsWith(".jsonl") ? sessionFile.slice(0, -6) : os.tmpdir();
 	}
 	const basename = path
 		.basename(absolutePdfPath)
 		.replace(/[^A-Za-z0-9._-]/g, "_")
 		.slice(0, PDF_IMAGE_CACHE_BASENAME_MAX_LENGTH);
 	const pathDigest = Bun.hash(absolutePdfPath).toString(36);
-	return path.join(root, "read-pdf-images", `${basename}-${pathDigest}-${contentDigest}`);
+	return path.join(
+		root,
+		PDF_IMAGE_CACHE_NAMESPACE,
+		PDF_IMAGE_CACHE_VERSION,
+		`${basename}-${pathDigest}-${contentDigest}`,
+	);
 }
 
 async function snapshotPdfSource(absolutePdfPath: string, signal?: AbortSignal): Promise<PdfImageSnapshot> {
-	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-read-pdf-"));
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-zh-read-pdf-"));
 	try {
 		const bytes = await untilAborted(signal, () => Bun.file(absolutePdfPath).bytes());
 		signal?.throwIfAborted();

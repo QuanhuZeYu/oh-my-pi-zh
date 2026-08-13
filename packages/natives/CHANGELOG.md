@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [17.2.12-zh.1] - 2026-08-12
+
+### Changed
+
+- Isolated native caches and version sentinels under the `omp-zh` identity and added fork release suffix support to native loading and install smoke checks.
+
 ## [17.2.12] - 2026-08-08
 
 ### Changed

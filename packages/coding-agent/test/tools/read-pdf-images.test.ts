@@ -162,7 +162,8 @@ describe("read PDF image extraction", () => {
 		expect(text).toContain("Read image file");
 		// Extraction was driven through markit with an imageDir target.
 		expect(spy).toHaveBeenCalledTimes(1);
-		expect(spy.mock.calls[0]?.[2]?.imageDir).toBeTruthy();
+		expect(spy.mock.calls[0]?.[0]).toContain("omp-zh-read-pdf-");
+		expect(spy.mock.calls[0]?.[2]?.imageDir).toContain(path.join("omp-zh-read-pdf-images", "markit-v1"));
 	});
 
 	it("reuses the extraction cache across member reads", async () => {

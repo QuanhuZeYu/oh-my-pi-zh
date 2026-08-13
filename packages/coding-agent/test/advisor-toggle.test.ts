@@ -9,7 +9,7 @@ import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { loadAdvisorTranscriptCosts } from "@oh-my-pi/pi-coding-agent/advisor/transcript-recorder";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
 import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
@@ -62,7 +62,7 @@ describe("AgentSession advisor toggle", () => {
 				messages: [],
 			},
 		});
-		const settings = Settings.isolated({ "compaction.enabled": false });
+		const settings = await Settings.init({ inMemory: true, cwd: tempDir.path() });
 		session = new AgentSession({
 			agent,
 			sessionManager,
@@ -74,6 +74,7 @@ describe("AgentSession advisor toggle", () => {
 
 	afterEach(async () => {
 		await session.dispose();
+		resetSettingsForTest();
 		try {
 			await tempDir.remove();
 		} catch {}

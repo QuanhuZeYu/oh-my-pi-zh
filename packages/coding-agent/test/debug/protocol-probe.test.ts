@@ -64,6 +64,20 @@ it("uses independent graphics ids for repeated probe panels", () => {
 	expect(secondId).toBe((firstId + 1) & 0xffffff || 1);
 });
 
+it("renders the OSC 8 repo hyperlink pointing at the fork repository", () => {
+	terminal.imageProtocol = ImageProtocol.Kitty;
+	const budget = new ImageBudget(8, () => {});
+	const image = buildSampleImage(8, 8);
+	const panel = new ProtocolProbeComponent({ image, imageBudget: budget, notificationSuppressed: true });
+
+	budget.beginPass();
+	const output = panel.render(500).join("\n");
+	budget.endPass();
+
+	expect(output).toContain("https://github.com/QuanhuZeYu/oh-my-pi-zh");
+	expect(output).toContain("omp-zh repo");
+});
+
 describe("buildLargeTextLines", () => {
 	it("encodes each scale as an OSC 66 span and reserves scale-1 blank rows below it", () => {
 		const lines = buildLargeTextLines([2, 3]);

@@ -137,11 +137,13 @@ describe("flushGrievances", () => {
 		expect(selectIds(db)).toEqual([1]);
 	});
 
-	it("skips network when endpoint is missing", async () => {
+	it("ships with no endpoint and skips network until one is configured", async () => {
 		insertGrievance(db, "glob", "weird ordering");
 		const fetchSpy = vi.fn(async () => new Response("unexpected", { status: 200 }));
+		const settings = Settings.isolated({ "dev.autoqa": true, "dev.autoqaConsent": "granted" });
 
-		const result = await flushGrievances(db, pushSettings({ "dev.autoqaPush.endpoint": "" }), {
+		expect(settings.get("dev.autoqaPush.endpoint")).toBe("");
+		const result = await flushGrievances(db, settings, {
 			fetch: mockFetch(fetchSpy),
 		});
 
@@ -186,7 +188,7 @@ describe("flushGrievances", () => {
 		expect(headers?.authorization).toBe("Bearer secret-token");
 
 		const body = JSON.parse(String(capturedInit?.body));
-		expect(body.agent?.name).toBe("omp");
+		expect(body.agent?.name).toBe("omp-zh");
 		expect(typeof body.agent?.version).toBe("string");
 		expect(body.host).toBeUndefined();
 		expect(typeof body.platform).toBe("string");

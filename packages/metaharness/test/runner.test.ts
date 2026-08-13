@@ -78,18 +78,24 @@ describe("install modes", () => {
 		expect(env.OMP_BENCH_SOURCE_ARCH).toBe("arm64");
 	});
 
-	it("omits source mount env when no mount was prepared (binary/local runs)", () => {
-		const cfg = parseArgs(["--model", "anthropic/claude-opus-4-8", "--install", "local"]);
-		const env = buildHarborEnv(cfg, "/tmp/models.yml", "/tmp/omp.tgz", "test");
-		expect(env.OMP_BENCH_INSTALL).toBe("local");
+	it("omits source mount env when a self-contained binary is used", () => {
+		const cfg = parseArgs(["--model", "anthropic/claude-opus-4-8", "--binary", "/tmp/omp-x64"]);
+		const env = buildHarborEnv(cfg, "/tmp/models.yml", null, "test");
+		expect(env.OMP_BENCH_INSTALL).toBe("source");
 		expect(env.OMP_BENCH_SOURCE_DIR).toBeUndefined();
 		expect(env.OMP_BENCH_SOURCE_ARCH).toBeUndefined();
 	});
 
-	it("--tarball implies a local (tarball) install", () => {
-		const cfg = parseArgs(["--model", "anthropic/claude-opus-4-8", "--tarball", "/tmp/omp.tgz"]);
-		expect(cfg.install).toBe("local");
-		expect(cfg.build).toBe(false);
+	it("rejects npm local and published install modes at the runner boundary", () => {
+		for (const mode of ["local", "published"]) {
+			expect(() => parseArgs(["--install", mode])).toThrow(new RegExp(`--install ${mode} is disabled`));
+		}
+	});
+
+	it("rejects flags that only applied to the disabled npm install modes", () => {
+		expect(() => parseArgs(["--tarball", "/tmp/omp.tgz"])).toThrow(/--install local is disabled/);
+		expect(() => parseArgs(["--version", "latest"])).toThrow(/--version is disabled/);
+		expect(() => parseArgs(["--no-build"])).toThrow(/--no-build is disabled/);
 	});
 });
 
@@ -100,7 +106,7 @@ describe("parseArgs validation", () => {
 
 	it("defaults to a generic, dataset-agnostic jobs directory", () => {
 		const cfg = parseArgs(["--model", "anthropic/claude-opus-4-8"]);
-		expect(cfg.jobsDir.endsWith("/runs/harbor")).toBe(true);
+		expect(cfg.jobsDir.endsWith(path.join("runs", "harbor"))).toBe(true);
 	});
 });
 

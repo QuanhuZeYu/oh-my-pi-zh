@@ -2,6 +2,10 @@ import { describe, expect, it } from "bun:test";
 import { DEFAULT_RELAY_URL, resolveRelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
 
 describe("resolveRelayKind", () => {
+	it("uses the fork-specific default port", () => {
+		expect(DEFAULT_RELAY_URL).toBe("http://127.0.0.1:9225");
+	});
+
 	it("is disabled by default", () => {
 		expect(resolveRelayKind(null, {})).toBeNull();
 		expect(resolveRelayKind({}, {})).toBeNull();

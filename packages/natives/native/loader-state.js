@@ -32,6 +32,9 @@ import { embeddedAddon } from "./embedded-addon.js";
  */
 
 const SUPPORTED_PLATFORMS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"];
+// Keep in sync with packages/utils/src/dirs.ts; this bootstrap cannot import pi-utils.
+const APP_NAME = "omp-zh";
+const CONFIG_DIR_NAME = ".omp-zh";
 
 /**
  * Streaming startup marker, enabled by `PI_DEBUG_STARTUP`. Local copy of the
@@ -50,10 +53,10 @@ function startupMarker(text) {
 
 function getNativesDir() {
 	const xdgDataHome = process.env.XDG_DATA_HOME;
-	if (xdgDataHome && fs.existsSync(path.join(xdgDataHome, "omp"))) {
-		return path.join(xdgDataHome, "omp", "natives");
+	if (xdgDataHome && fs.existsSync(path.join(xdgDataHome, APP_NAME))) {
+		return path.join(xdgDataHome, APP_NAME, "natives");
 	}
-	return path.join(os.homedir(), ".omp", "natives");
+	return path.join(os.homedir(), CONFIG_DIR_NAME, "natives");
 }
 
 function resolveLeafPackageDir(platformTag) {
@@ -180,8 +183,10 @@ export function resolveLoaderCandidates({
 // =========================================================================
 
 function parseReleaseVersion(version) {
-	const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-	return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+	const match = /^(\d+)\.(\d+)\.(\d+)(?:-zh\.(\d+))?$/.exec(version);
+	return match
+		? [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ? Number(match[4]) : Number.POSITIVE_INFINITY]
+		: null;
 }
 
 function isOlderReleaseVersion(candidate, current) {
@@ -686,9 +691,9 @@ export function validateLoadedBindings(ctx, bindings, candidate) {
 		throw new Error(
 			`Loaded ${candidate}, which exposes the @oh-my-pi/pi-natives@${residentVersion} version ` +
 				`sentinel \`${residentSentinel}\` but not the @${ctx.packageVersion} sentinel ` +
-				`\`${ctx.versionSentinelExport}\` this loader expects. omp was upgraded to ` +
+				`\`${ctx.versionSentinelExport}\` this loader expects. omp-zh was upgraded to ` +
 				`${ctx.packageVersion} while this session was running; the ${residentVersion} addon is ` +
-				"still resident in this process. Disk is already consistent — restart omp to pick up " +
+				"still resident in this process. Disk is already consistent — restart omp-zh to pick up " +
 				`${ctx.packageVersion} (reinstalling changes nothing).`,
 		);
 	}
@@ -718,20 +723,13 @@ function installNativeTokioRuntime(bindings) {
 	}
 }
 
-
 function buildHelpMessage(ctx) {
 	if (ctx.isCompiledBinary) {
 		const expectedPaths = ctx.addonFilenames.map(filename => `  ${path.join(ctx.versionedDir, filename)}`).join("\n");
-		const downloadHints = ctx.addonFilenames
-			.map(filename => {
-				const downloadUrl = `https://github.com/can1357/oh-my-pi/releases/latest/download/${filename}`;
-				const targetPath = path.join(ctx.versionedDir, filename);
-				return `  curl -fsSL "${downloadUrl}" -o "${targetPath}"`;
-			})
-			.join("\n");
 		return (
 			`The compiled binary should extract one of:\n${expectedPaths}\n\n` +
-			`If missing, delete ${ctx.versionedDir} and re-run, or download manually:\n${downloadHints}`
+			`If missing, delete ${ctx.versionedDir} and re-run. If extraction still fails, reinstall omp-zh from ` +
+			"https://github.com/QuanhuZeYu/oh-my-pi-zh/releases/latest."
 		);
 	}
 	return (
@@ -760,7 +758,7 @@ export function initLoaderContext(overrides = {}) {
 	const versionedDir = path.join(nativesDir, packageVersion);
 	const userDataDir =
 		platform === "win32"
-			? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "omp")
+			? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), APP_NAME)
 			: path.join(os.homedir(), ".local", "bin");
 
 	const isCompiledBinary =

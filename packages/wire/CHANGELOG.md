@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [17.2.12-zh.1] - 2026-08-12
+
+### Changed
+
+- Removed the implicit public collaboration relay default; historical relay URLs remain available only for explicit full-link compatibility parsing.
+
 ## [16.3.0] - 2026-07-02
 
 ### Breaking Changes

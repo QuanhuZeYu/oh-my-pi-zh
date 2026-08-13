@@ -22,7 +22,6 @@ import * as path from "node:path";
 import type { AgentMessage, AgentState } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, ImageContent, TextContent } from "@oh-my-pi/pi-ai";
 import { $which, logger } from "@oh-my-pi/pi-utils";
-import { DEFAULT_SHARE_URL } from "@oh-my-pi/pi-wire";
 import { $ } from "bun";
 import { obfuscateToolArguments } from "../secrets/message-transform";
 import type { SecretObfuscator } from "../secrets/obfuscator";
@@ -30,8 +29,6 @@ import { type SessionEntry, type SessionHeader, TITLE_CHANGE_ENTRY_TYPE } from "
 import type { SessionManager } from "../session/session-manager";
 import type { OutputMeta } from "../tools/output-meta";
 import { buildSessionData, type SessionData, type SubSession } from "./html";
-
-export { DEFAULT_SHARE_URL };
 
 /** Hard cap for blobs accepted by the share server (mirrors relay shareMaxBytes). */
 export const SERVER_MAX_SEALED_BYTES = 1_000_000;
@@ -54,7 +51,7 @@ const IMAGE_OMITTED_TEXT = "[image omitted from share]";
 export type ShareStore = "blob" | "gist";
 
 export interface ShareSessionOptions {
-	/** Share server/viewer base URL; defaults to {@link DEFAULT_SHARE_URL}. */
+	/** Share server/viewer base URL. Required because the fork has no public default service. */
 	serverUrl?: string;
 	/**
 	 * Where to upload the sealed blob. `"blob"` (default) posts to the share
@@ -512,8 +509,9 @@ export async function shareSession(sm: SessionManager, options?: ShareSessionOpt
 
 /** Strip trailing slashes so `<base>/<id>` composes cleanly. */
 export function normalizeShareServerUrl(serverUrl?: string): string {
-	const base = (serverUrl ?? DEFAULT_SHARE_URL).trim().replace(/\/+$/, "");
-	return base || DEFAULT_SHARE_URL;
+	const base = serverUrl?.trim().replace(/\/+$/, "") ?? "";
+	if (!base) throw new Error("No share server configured. Set share.serverUrl before using /share.");
+	return base;
 }
 
 interface SealedSession {

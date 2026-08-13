@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { createDaemonBrokerClient } from "../../src/launch/client";
 import { findFreeCdpPort } from "../../src/tools/browser/attach";
 import { probeRelayServer } from "../../src/tools/browser/relay/daemon";
+import { RELAY_IDENTITY_HEADER, RELAY_IDENTITY_VALUE, startRelayServer } from "../../src/tools/browser/relay/server";
 
 async function waitUntil(condition: () => boolean | Promise<boolean>, timeoutMs: number): Promise<boolean> {
 	const deadline = Date.now() + timeoutMs;
@@ -16,13 +17,50 @@ async function waitUntil(condition: () => boolean | Promise<boolean>, timeoutMs:
 }
 
 describe("browser relay daemon", () => {
+	it("recognizes the fork relay identity while the extension is still disconnected", async () => {
+		const port = await findFreeCdpPort();
+		const relay = startRelayServer({ port });
+		const cdpUrl = `http://127.0.0.1:${port}`;
+		try {
+			const response = await fetch(`${cdpUrl}/json/version`);
+			expect(response.status).toBe(503);
+			expect(response.headers.get(RELAY_IDENTITY_HEADER)).toBe(RELAY_IDENTITY_VALUE);
+			expect(await response.json()).toEqual({ error: "relay extension is not connected" });
+			expect(await probeRelayServer(cdpUrl)).toBeTrue();
+		} finally {
+			relay.stop();
+		}
+	});
+
+	it("rejects unknown and upstream relay responses even when they return HTTP 200", async () => {
+		const port = await findFreeCdpPort();
+		let identity: string | undefined;
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port,
+			fetch: () =>
+				Response.json(
+					{ Browser: "Chrome/151.0.0.0" },
+					{ headers: identity ? { [RELAY_IDENTITY_HEADER]: identity } : undefined },
+				),
+		});
+		const cdpUrl = `http://127.0.0.1:${port}`;
+		try {
+			expect(await probeRelayServer(cdpUrl)).toBeFalse();
+			identity = "omp-browser-relay-v1";
+			expect(await probeRelayServer(cdpUrl)).toBeFalse();
+		} finally {
+			server.stop(true);
+		}
+	});
+
 	it("stays alive while a consumer in another project holds the global broker lease", async () => {
 		const home = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-global-"));
 		const firstProject = path.join(home, "project-a");
 		const secondProject = path.join(home, "project-b");
 		const firstMarker = path.join(home, "first-ready");
 		const secondMarker = path.join(home, "second-ready");
-		const globalRuntimeDir = path.join(home, ".omp", "run", "daemons", "global", "browser-relay");
+		const globalRuntimeDir = path.join(home, ".omp-zh", "run", "daemons", "global", "browser-relay");
 		const cdpUrl = `http://127.0.0.1:${await findFreeCdpPort()}`;
 		const scriptPath = path.join(home, "consumer.ts");
 		await Promise.all([fs.mkdir(firstProject), fs.mkdir(secondProject)]);
@@ -55,7 +93,7 @@ try {
 					...process.env,
 					HOME: home,
 					USERPROFILE: home,
-					PI_CONFIG_DIR: ".omp",
+					PI_CONFIG_DIR: ".omp-zh",
 					OMP_PROFILE: profile,
 					OMP_DAEMON_IDLE_GRACE_MS: "200",
 					OMP_TEST_RELAY_URL: cdpUrl,

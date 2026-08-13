@@ -111,10 +111,10 @@ async function main(): Promise<void> {
 
 	if (values.help) {
 		console.log(`
-omp-stats - AI Usage Statistics Dashboard
+omp-zh-stats - AI Usage Statistics Dashboard
 
 Usage:
-  omp-stats [options]
+  omp-zh-stats [options]
 
 Options:
   -p, --port <port>  Port for the dashboard server (default: 3847)
@@ -123,10 +123,10 @@ Options:
   -h, --help         Show this help message
 
 Examples:
-  omp-stats              # Start dashboard server
-  omp-stats --json       # Print stats as JSON
-  omp-stats --port 8080  # Start on custom port
-  omp-stats --sync       # Sync and show summary
+  omp-zh-stats              # Start dashboard server
+  omp-zh-stats --json       # Print stats as JSON
+  omp-zh-stats --port 8080  # Start on custom port
+  omp-zh-stats --sync       # Sync and show summary
 `);
 		return;
 	}

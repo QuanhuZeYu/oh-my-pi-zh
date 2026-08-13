@@ -1,9 +1,9 @@
 {
   "type": "module",
   "name": "@oh-my-pi/pi-ai",
-  "version": "17.2.12",
+  "version": "17.2.12-zh.1",
   "description": "Unified LLM API with automatic model discovery and provider configuration",
-  "homepage": "https://omp.sh",
+  "homepage": "https://github.com/QuanhuZeYu/oh-my-pi-zh",
   "author": "Can Boluk",
   "contributors": [
     "Mario Zechner"
@@ -11,11 +11,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/can1357/oh-my-pi.git",
+    "url": "git+https://github.com/QuanhuZeYu/oh-my-pi-zh.git",
     "directory": "packages/ai"
   },
   "bugs": {
-    "url": "https://github.com/can1357/oh-my-pi/issues"
+    "url": "https://github.com/QuanhuZeYu/oh-my-pi-zh/issues"
   },
   "keywords": [
     "ai",

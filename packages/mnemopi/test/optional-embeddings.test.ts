@@ -12,7 +12,6 @@ import {
 } from "@oh-my-pi/pi-mnemopi/core/embeddings";
 import { Mnemopi } from "@oh-my-pi/pi-mnemopi/core/memory";
 import { withMnemopiRuntimeOptions } from "@oh-my-pi/pi-mnemopi/core/runtime-options";
-import packageJson from "../package.json" with { type: "json" };
 
 const ENV_KEYS = [
 	"NODE_ENV",
@@ -133,9 +132,9 @@ describe("optional embeddings", () => {
 			fetch: async request => {
 				requests += 1;
 				expect(request.headers.get("content-type")).toBe("application/json");
-				expect(request.headers.get("user-agent")).toBe(`Oh-My-Pi/${packageJson.version}`);
-				expect(request.headers.get("http-referer")).toBe("https://omp.sh/");
-				expect(request.headers.get("x-openrouter-title")).toBe("Oh-My-Pi");
+				expect(request.headers.get("user-agent")).toMatch(/^omp-zh\//);
+				expect(request.headers.get("http-referer")).toBe("https://github.com/QuanhuZeYu/oh-my-pi-zh");
+				expect(request.headers.get("x-openrouter-title")).toBe("OMP-ZH");
 				expect(request.headers.get("x-openrouter-categories")).toBe("cli-agent");
 				expect(request.headers.get("x-title")).toBeNull();
 				expect(request.headers.get("authorization")).toBeNull();

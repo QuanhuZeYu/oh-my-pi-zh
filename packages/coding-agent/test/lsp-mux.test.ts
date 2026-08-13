@@ -5,6 +5,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { MessageFramer } from "../src/jsonrpc/message-framing";
 import {
+	LSP_MUX_READY_PATTERN,
+	lspMuxReadyBanner,
 	MUX_CONNECT_METHOD,
 	MUX_PING_METHOD,
 	MUX_RESTART_METHOD,
@@ -384,4 +386,17 @@ describe("LspMuxServer", () => {
 		},
 		10_000,
 	);
+});
+
+describe("lsp mux readiness banner", () => {
+	it("worker banner matches the daemon's readiness pattern", () => {
+		const banner = lspMuxReadyBanner("mux-endpoint");
+		expect(new RegExp(LSP_MUX_READY_PATTERN).test(banner)).toBe(true);
+	});
+
+	it("announces the fork identity rather than the upstream omp banner", () => {
+		const banner = lspMuxReadyBanner("mux-endpoint");
+		expect(banner).toContain("omp-zh lsp mux");
+		expect(banner).not.toContain("omp lsp mux");
+	});
 });

@@ -1,18 +1,18 @@
 {
   "type": "module",
   "name": "@oh-my-pi/omptype",
-  "version": "17.2.12",
+  "version": "17.2.12-zh.1",
   "description": "ArkType-compatible runtime schema validation with lazy JIT compilation",
-  "homepage": "https://omp.sh",
+  "homepage": "https://github.com/QuanhuZeYu/oh-my-pi-zh",
   "author": "Can Boluk",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/can1357/oh-my-pi.git",
+    "url": "git+https://github.com/QuanhuZeYu/oh-my-pi-zh.git",
     "directory": "packages/omptype"
   },
   "bugs": {
-    "url": "https://github.com/can1357/oh-my-pi/issues"
+    "url": "https://github.com/QuanhuZeYu/oh-my-pi-zh/issues"
   },
   "keywords": [
     "schema",

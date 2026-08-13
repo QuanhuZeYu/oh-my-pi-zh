@@ -1,20 +1,19 @@
-"""Harbor agent that runs the LOCAL oh-my-pi (`omp`) build inside task containers.
+"""Harbor agent that runs the local omp-zh build inside task containers.
 
 Unlike Harbor's built-in `pi` agent (which `npm i -g @mariozechner/pi-coding-agent`),
 this runs the working tree at `/work/pi`. Install modes (`OMP_BENCH_INSTALL`):
 
   * `source` (default): the runner bind-mounts the repo read-only plus a
-    prebuilt linux `node_modules` tree and a linux `bun` binary; omp runs
+    prebuilt linux `node_modules` tree and a linux `bun` binary; omp-zh runs
     straight from `packages/coding-agent/src/cli.ts`. Zero-network setup, and
     host TS edits apply to the next trial with no rebuild (Rust natives load
     from the in-tree `packages/natives/native/*.node` prebuilds).
-  * `local`: the runner packs `packages/coding-agent` with `bun pm pack`
-    (bundles every workspace TS package into `dist/cli.js`) and hands us the
-    tarball path; we upload it, install Bun, `bun install` the bundle's
-    external deps + the platform native addon, and run `bun .../dist/cli.js`.
-  * binary (`--binary`): a self-contained compiled omp binary is uploaded.
+  * `local` / `published`: rejected until the fork owns npm coordinates for
+    both the app and native leaf packages. These modes never install upstream
+    `@oh-my-pi` packages.
+  * binary (`--binary`): a self-contained compiled omp-zh binary is uploaded.
 
-Auth never enters the container: a generated `~/.omp/agent/models.yml` routes the
+Auth never enters the container: a generated `~/.omp-zh/agent/models.yml` routes the
 configured providers' `baseUrl` at the host's pm2 auth-gateway (default
 `http://host.docker.internal:4000`, `transport: pi-native`), so the gateway
 resolves credentials host-side. No provider API keys are passed in.
@@ -117,10 +116,10 @@ _patch_harbor_cleanup_cancellation()
 _patch_apple_container_dns()
 
 # Container-side staging paths (absolute; never depend on $HOME at write time).
-_TARBALL_DST = "/tmp/omp-local.tgz"
 _MODELS_DST = "/tmp/omp-models.yml"
 _CONFIG_DST = "/tmp/omp-config.yml"
 _OUTPUT_FILENAME = "omp.txt"
+_CONFIG_DIR_NAME = ".omp-zh"
 
 # Provider → host env vars used in --no-gateway (direct-auth) mode only.
 _PROVIDER_KEYS: dict[str, list[str]] = {
@@ -199,8 +198,6 @@ class OmpLocal(BaseInstalledAgent):
     def __init__(self, *args, **kwargs) -> None:  # noqa: D401 - thin wrapper
         super().__init__(*args, **kwargs)
         self._install_mode = _env("OMP_BENCH_INSTALL", "source")
-        self._tarball = _env("OMP_BENCH_TARBALL")
-        self._pkg_version = _env("OMP_BENCH_VERSION", "latest")
         self._models_yaml_path = _env("OMP_BENCH_MODELS_YAML")
         self._gateway_url = _env(
             "OMP_BENCH_GATEWAY_URL", "http://host.docker.internal:4000"
@@ -219,7 +216,6 @@ class OmpLocal(BaseInstalledAgent):
         # JSON-array-encoded by the runner (OMP_BENCH_AGENT_ARGS) so multi-word
         # values survive without a second layer of shell quoting.
         self._agent_args = self._parse_agent_args()
-        self._bun_version = _env("OMP_BENCH_BUN_VERSION", "1.3.14")
         self._gateway_on = _env("OMP_BENCH_GATEWAY", "1") != "0"
 
         # web_search auth can't route through the gateway (dedicated provider creds);
@@ -291,45 +287,24 @@ class OmpLocal(BaseInstalledAgent):
         elif self._install_mode == "source":
             # Everything is bind-mounted by the runner; nothing to download.
             self._cli = await self._install_source(environment)
+        elif self._install_mode == "local":
+            self._cli = await self._install_local(environment)
+        elif self._install_mode == "published":
+            self._cli = await self._install_published(environment)
         else:
-            # 1) System deps (root). curl+unzip for the Bun installer; ca-certs for TLS.
-            await self.exec_as_root(
-                environment,
-                command=(
-                    "set -e; "
-                    "if command -v apt-get >/dev/null 2>&1; then "
-                    "  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y curl unzip ca-certificates tar; "
-                    "elif command -v apk >/dev/null 2>&1; then "
-                    "  echo 'ERROR: Alpine/musl base image; @oh-my-pi/pi-natives ships no musl prebuilt' >&2; exit 3; "
-                    "elif command -v dnf >/dev/null 2>&1; then dnf install -y curl unzip tar; "
-                    "elif command -v yum >/dev/null 2>&1; then yum install -y curl unzip tar; "
-                    "fi"
-                ),
+            raise RuntimeError(
+                f"unsupported OMP_BENCH_INSTALL mode {self._install_mode!r}; "
+                "use source mode or a self-contained binary"
             )
-            # 2) Bun (agent user).
-            await self.exec_as_agent(
-                environment,
-                command=(
-                    "set -e; "
-                    f"export BUN_INSTALL={shlex.quote(self._home + '/.bun')}; "
-                    f'curl -fsSL https://bun.sh/install | bash -s "bun-v{self._bun_version}"; '
-                    f"{shlex.quote(self._home + '/.bun/bin/bun')} --version"
-                ),
-            )
-            self._bun = f"{self._home}/.bun/bin/bun"
-            if self._install_mode == "published":
-                self._cli = await self._install_published(environment)
-            else:
-                self._cli = await self._install_local(environment)
 
-        # 3) Auth + model config under $HOME/.omp/agent.
+        # Auth + model config under $HOME/.omp-zh/agent.
         if self._gateway_on:
             # Gateway routing — no provider keys ever enter the container.
             await self._write_models_yaml(environment)
         await self._write_config(environment)
 
     async def _install_source(self, environment: BaseEnvironment) -> str:
-        """Verify the read-only repo + linux deps mounts and run omp from TS source.
+        """Verify the read-only repo + linux deps mounts and run omp-zh from TS source.
 
         The runner mounts the repo at `self._source_dir`, shadows every host
         `node_modules` with a linux tree, and mounts a linux `bun` binary — so
@@ -356,47 +331,24 @@ class OmpLocal(BaseInstalledAgent):
             environment,
             command=(
                 "set -e; "
-                f"test -x {q(self._source_bun)} || {{ echo 'omp source mode: bun mount missing' >&2; exit 5; }}; "
-                f"test -f {q(cli)} || {{ echo 'omp source mode: repo mount missing' >&2; exit 5; }}; "
+                f"test -x {q(self._source_bun)} || {{ echo 'omp-zh source mode: bun mount missing' >&2; exit 5; }}; "
+                f"test -f {q(cli)} || {{ echo 'omp-zh source mode: repo mount missing' >&2; exit 5; }}; "
                 f"test -d {q(self._source_dir + '/node_modules/@oh-my-pi')} || "
-                "{ echo 'omp source mode: linux deps mount missing' >&2; exit 5; }; "
+                "{ echo 'omp-zh source mode: linux deps mount missing' >&2; exit 5; }; "
                 f"{q(self._source_bun)} --version"
             ),
         )
         return cli
 
     async def _install_local(self, environment: BaseEnvironment) -> str:
-        if not self._tarball:
-            raise RuntimeError(
-                "OMP_BENCH_INSTALL=local requires OMP_BENCH_TARBALL (host tarball path)"
-            )
-        await environment.upload_file(self._tarball, _TARBALL_DST)
-        app = f"{self._home}/.omp-bench/app"
-        await self.exec_as_agent(
-            environment,
-            command=self._wrap(
-                "set -e; "
-                f"mkdir -p {shlex.quote(app)}; "
-                f"tar xzf {_TARBALL_DST} -C {shlex.quote(app)} --strip-components=1; "
-                f"cd {shlex.quote(app)}; "
-                # Bundle inlines workspace TS; only externalized deps are needed.
-                # Skip heavy optionals (transformers/sherpa) but add the native addon.
-                "bun install --production --omit=optional; "
-                "arch=$(uname -m); "
-                'case "$arch" in aarch64|arm64) na=arm64 ;; x86_64|amd64) na=x64 ;; '
-                '*) echo "unsupported arch $arch" >&2; exit 4 ;; esac; '
-                # Native leaf MUST match the bundle version exactly (loader/API skew
-                # otherwise). Read it straight from the packed package.json.
-                'ver=$(bun -e "process.stdout.write(require(\\"./package.json\\").version)"); '
-                'echo "pinning native @oh-my-pi/pi-natives-linux-$na@$ver"; '
-                'bun add --production "@oh-my-pi/pi-natives-linux-$na@$ver"'
-            ),
-            timeout_sec=900,
+        raise RuntimeError(
+            "OMP_BENCH_INSTALL=local is disabled until omp-zh has fork-owned npm "
+            "coordinates for every dependency and native leaf; refusing to install "
+            "upstream @oh-my-pi packages"
         )
-        return f"{app}/dist/cli.js"
 
     async def _install_binary(self, environment: BaseEnvironment) -> str:
-        """Probe container arch, upload only the matching self-contained omp binary."""
+        """Probe container arch, upload only the matching self-contained omp-zh binary."""
         arch = (
             await self.exec_as_agent(environment, command="uname -m")
         ).stdout.strip()
@@ -408,10 +360,10 @@ class OmpLocal(BaseInstalledAgent):
             raise RuntimeError(f"binary mode: unsupported container arch {arch!r}")
         if not hostbin:
             raise RuntimeError(
-                f"binary mode: no omp binary provided for container arch {arch}"
+                f"binary mode: no omp-zh binary provided for container arch {arch}"
             )
         app_dir = f"{self._home}/.omp-bench"
-        dst = f"{app_dir}/omp"
+        dst = f"{app_dir}/omp-zh"
         staging = "/tmp/omp-bin"
         await self.exec_as_agent(
             environment, command=f"mkdir -p {shlex.quote(app_dir)}"
@@ -425,19 +377,10 @@ class OmpLocal(BaseInstalledAgent):
         return dst
 
     async def _install_published(self, environment: BaseEnvironment) -> str:
-        app = f"{self._home}/.omp-bench/app"
-        spec = f"@oh-my-pi/pi-coding-agent@{self._pkg_version}"
-        await self.exec_as_agent(
-            environment,
-            command=self._wrap(
-                "set -e; "
-                f"mkdir -p {shlex.quote(app)}; cd {shlex.quote(app)}; "
-                'printf "{}" > package.json; '
-                f"bun add {shlex.quote(spec)}"
-            ),
-            timeout_sec=900,
+        raise RuntimeError(
+            "OMP_BENCH_INSTALL=published is disabled until omp-zh has fork-owned npm "
+            "coordinates; refusing to install upstream @oh-my-pi/pi-coding-agent"
         )
-        return f"{app}/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js"
 
     async def _write_models_yaml(self, environment: BaseEnvironment) -> None:
         if self._models_yaml_path and os.path.isfile(self._models_yaml_path):
@@ -453,8 +396,8 @@ class OmpLocal(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=(
-                f'mkdir -p "$HOME/.omp/agent"; '
-                f'cp {shlex.quote(staged)} "$HOME/.omp/agent/models.yml"'
+                f'mkdir -p "$HOME/{_CONFIG_DIR_NAME}/agent"; '
+                f'cp {shlex.quote(staged)} "$HOME/{_CONFIG_DIR_NAME}/agent/models.yml"'
             ),
         )
 
@@ -474,7 +417,7 @@ class OmpLocal(BaseInstalledAgent):
         return "\n".join(lines)
 
     async def _write_config(self, environment: BaseEnvironment) -> None:
-        """Write $HOME/.omp/agent/config.yml: the web_search toggle.
+        """Write $HOME/.omp-zh/agent/config.yml: the web_search toggle.
 
         web_search can't authenticate through the gateway, so it's off by default.
         """
@@ -489,8 +432,8 @@ class OmpLocal(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=(
-                f'mkdir -p "$HOME/.omp/agent"; '
-                f'cp {shlex.quote(_CONFIG_DST)} "$HOME/.omp/agent/config.yml"'
+                f'mkdir -p "$HOME/{_CONFIG_DIR_NAME}/agent"; '
+                f'cp {shlex.quote(_CONFIG_DST)} "$HOME/{_CONFIG_DIR_NAME}/agent/config.yml"'
             ),
         )
 

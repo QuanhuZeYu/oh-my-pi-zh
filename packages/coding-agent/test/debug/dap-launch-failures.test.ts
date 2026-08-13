@@ -10,6 +10,7 @@ import type {
 	DapCapabilities,
 	DapClientState,
 	DapEventMessage,
+	DapInitializeArguments,
 	DapResolvedAdapter,
 } from "@oh-my-pi/pi-coding-agent/dap/types";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
@@ -64,6 +65,7 @@ class FakeDapClient {
 	readonly #handlers = new Map<string, Set<DapEventHandler>>();
 	#alive = true;
 	requests: Array<{ command: string; args: unknown }> = [];
+	initializeArgs?: DapInitializeArguments;
 
 	constructor(
 		readonly adapter: DapResolvedAdapter,
@@ -93,7 +95,8 @@ class FakeDapClient {
 		} as unknown as DapClientState["proc"];
 	}
 
-	async initialize(): Promise<DapCapabilities> {
+	async initialize(args: DapInitializeArguments): Promise<DapCapabilities> {
+		this.initializeArgs = args;
 		queueMicrotask(() => this.#emit("initialized", {}));
 		return { supportsConfigurationDoneRequest: true };
 	}
@@ -165,6 +168,16 @@ afterEach(() => {
 });
 
 describe("DAP launch failure handling", () => {
+	it("identifies the fork to debug adapters", async () => {
+		const manager = new DapSessionManager();
+		const fake = new FakeDapClient(TEST_ADAPTER, process.cwd(), { stopAfterLaunch: true });
+		spyOn(DapClient, "spawn").mockResolvedValue(fake as unknown as DapClient);
+
+		await manager.launch({ adapter: TEST_ADAPTER, program: "/bin/echo", cwd: process.cwd() }, undefined, 10);
+
+		expect(fake.initializeArgs).toMatchObject({ clientID: "omp-zh", clientName: "OMP-ZH" });
+	});
+
 	it("preserves adapter launchDefaults args when launch omits args", async () => {
 		const adapter: DapResolvedAdapter = {
 			...TEST_ADAPTER,

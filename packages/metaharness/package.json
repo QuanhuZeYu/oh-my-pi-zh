@@ -4,12 +4,12 @@
 	"name": "@oh-my-pi/pi-metaharness",
 	"version": "0.0.1",
 	"description": "Unified benchmark runners plus Harbor run storage, REST/SSE APIs, and a live web dashboard",
-	"homepage": "https://omp.sh",
+	"homepage": "https://github.com/QuanhuZeYu/oh-my-pi-zh",
 	"author": "Can Boluk",
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/can1357/oh-my-pi.git",
+		"url": "git+https://github.com/QuanhuZeYu/oh-my-pi-zh.git",
 		"directory": "packages/metaharness"
 	},
 	"bin": {
@@ -22,7 +22,8 @@
 		"serve": "bun run src/server.ts",
 		"bench:edit": "bun adapters/edit/cli.ts",
 		"dev": "bun --hot src/server.ts",
-		"test": "bun test"
+		"test": "bun test",
+		"test:py": "python3 -B -m unittest agent/test_omp_local.py"
 	},
 	"dependencies": {
 		"@oh-my-pi/hashline": "catalog:",

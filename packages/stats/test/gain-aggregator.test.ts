@@ -55,6 +55,10 @@ describe("gain project normalization", () => {
 			"/Users/me/tool/worktrees/app/packages/stats",
 		);
 		expect(normalizeProjectPath("/tmp/pi-bash-exec/session")).toBeNull();
+		expect(normalizeProjectPath("/Users/me/.omp-zh/wt/repo-lane/packages/stats")).toBeNull();
+		expect(normalizeProjectPath("/Users/me/.omp/wt/repo-lane/packages/stats")).toBe(
+			"/Users/me/.omp/wt/repo-lane/packages/stats",
+		);
 	});
 
 	it("dedupes normalized project roots with separator-aware parent matching", () => {

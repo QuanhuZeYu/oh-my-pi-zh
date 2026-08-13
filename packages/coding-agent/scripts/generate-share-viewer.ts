@@ -24,7 +24,7 @@ const themeStyles = await generateThemeStyles("web");
 
 const html = getTemplate()
 	.replace("<theme-vars/>", () => `<style>${themeStyles}</style>`)
-	.replace("<title>Session Export</title>", () => "<title>omp session</title>")
+	.replace("<title>Session Export</title>", () => "<title>omp-zh session</title>")
 	.replace("{{SESSION_DATA}}</script>", () => `</script>\n  <script>${loaderJs}</script>`);
 
 if (html.includes("{{SESSION_DATA}}")) throw new Error("session-data placeholder survived substitution");

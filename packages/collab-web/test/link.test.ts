@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import {
-	DEFAULT_RELAY_URL,
 	encodeBase64Url,
 	formatCollabLink,
 	generateRoomId,
+	LEGACY_RELAY_URL,
 	packEnvelope,
 	parseCollabLink,
 	rewriteEnvelopePeer,
@@ -15,20 +15,10 @@ const KEY_TEXT = encodeBase64Url(KEY);
 const ROOM = "AbCdEf123456_-Xy";
 
 describe("collab link parsing", () => {
-	it("parses a bare roomId.key link against the default relay", () => {
-		const parsed = parseCollabLink(`${ROOM}.${KEY_TEXT}`);
-		if ("error" in parsed) throw new Error(parsed.error);
-		expect(parsed.wsUrl).toBe(`${DEFAULT_RELAY_URL}/r/${ROOM}`);
-		expect(parsed.roomId).toBe(ROOM);
-		expect(parsed.key).toEqual(KEY);
-	});
-
-	it("parses a legacy bare roomId#key link against the default relay", () => {
-		const parsed = parseCollabLink(`${ROOM}#${KEY_TEXT}`);
-		if ("error" in parsed) throw new Error(parsed.error);
-		expect(parsed.wsUrl).toBe(`${DEFAULT_RELAY_URL}/r/${ROOM}`);
-		expect(parsed.roomId).toBe(ROOM);
-		expect(parsed.key).toEqual(KEY);
+	it("rejects bare dot-joined and legacy hash-joined room secrets", () => {
+		for (const bare of [`${ROOM}.${KEY_TEXT}`, `${ROOM}#${KEY_TEXT}`]) {
+			expect(parseCollabLink(bare)).toEqual({ error: "Collab link must include an explicit relay host" });
+		}
 	});
 
 	it("infers wss for scheme-less custom hosts", () => {
@@ -49,19 +39,19 @@ describe("collab link parsing", () => {
 
 	it("rejects keys that are not 32 or 48 base64url bytes", () => {
 		const shortKey = encodeBase64Url(new Uint8Array(16));
-		expect("error" in parseCollabLink(`${ROOM}#${shortKey}`)).toBe(true);
+		expect("error" in parseCollabLink(`relay.example.com/r/${ROOM}#${shortKey}`)).toBe(true);
 		const midKey = encodeBase64Url(new Uint8Array(40));
-		expect("error" in parseCollabLink(`${ROOM}#${midKey}`)).toBe(true);
+		expect("error" in parseCollabLink(`relay.example.com/r/${ROOM}#${midKey}`)).toBe(true);
 	});
 
 	it("splits full-link fragments into key and write token", () => {
 		const token = Uint8Array.from({ length: 16 }, (_, i) => 0xf0 + i);
-		const full = parseCollabLink(formatCollabLink(DEFAULT_RELAY_URL, ROOM, KEY, token));
+		const full = parseCollabLink(formatCollabLink(LEGACY_RELAY_URL, ROOM, KEY, token));
 		if ("error" in full) throw new Error(full.error);
 		expect(full.key).toEqual(KEY);
 		expect(full.writeToken).toEqual(token);
 
-		const view = parseCollabLink(formatCollabLink(DEFAULT_RELAY_URL, ROOM, KEY));
+		const view = parseCollabLink(formatCollabLink(LEGACY_RELAY_URL, ROOM, KEY));
 		if ("error" in view) throw new Error(view.error);
 		expect(view.key).toEqual(KEY);
 		expect(view.writeToken).toBeUndefined();
@@ -70,7 +60,7 @@ describe("collab link parsing", () => {
 	it("parses web deep links (https://<relay>/#<link>)", () => {
 		const bare = parseCollabLink(`https://my.omp.sh/#${ROOM}#${KEY_TEXT}`);
 		if ("error" in bare) throw new Error(bare.error);
-		expect(bare.wsUrl).toBe(`${DEFAULT_RELAY_URL}/r/${ROOM}`);
+		expect(bare.wsUrl).toBe(`${LEGACY_RELAY_URL}/r/${ROOM}`);
 		expect(bare.key).toEqual(KEY);
 
 		const custom = parseCollabLink(`https://relay.example.com:8443/#relay.example.com:8443/r/${ROOM}#${KEY_TEXT}`);
@@ -110,7 +100,7 @@ describe("collab link parsing", () => {
 	it("parses dot-joined web deep links (https://<relay>/#<roomId>.<key>)", () => {
 		const parsed = parseCollabLink(`https://my.omp.sh/#${ROOM}.${KEY_TEXT}`);
 		if ("error" in parsed) throw new Error(parsed.error);
-		expect(parsed.wsUrl).toBe(`${DEFAULT_RELAY_URL}/r/${ROOM}`);
+		expect(parsed.wsUrl).toBe(`${LEGACY_RELAY_URL}/r/${ROOM}`);
 		expect(parsed.key).toEqual(KEY);
 	});
 
@@ -124,13 +114,13 @@ describe("collab link parsing", () => {
 	it("accepts %23-mangled legacy deep links (macOS Foundation re-encoding)", () => {
 		const parsed = parseCollabLink(`https://my.omp.sh/#${ROOM}%23${KEY_TEXT}`);
 		if ("error" in parsed) throw new Error(parsed.error);
-		expect(parsed.wsUrl).toBe(`${DEFAULT_RELAY_URL}/r/${ROOM}`);
+		expect(parsed.wsUrl).toBe(`${LEGACY_RELAY_URL}/r/${ROOM}`);
 		expect(parsed.key).toEqual(KEY);
 	});
 
-	it("round-trips format → parse for default, custom, and localhost relays", () => {
+	it("round-trips format → parse for legacy, custom, and localhost relays", () => {
 		const roomId = generateRoomId();
-		for (const relay of [DEFAULT_RELAY_URL, "wss://relay.example.com:8443", "ws://127.0.0.1:7466"]) {
+		for (const relay of [LEGACY_RELAY_URL, "wss://relay.example.com:8443", "ws://127.0.0.1:7466"]) {
 			const link = formatCollabLink(relay, roomId, KEY);
 			const parsed = parseCollabLink(link);
 			if ("error" in parsed) throw new Error(`${relay}: ${parsed.error}`);

@@ -1,13 +1,27 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { $which } from "@oh-my-pi/pi-utils";
+import { $which, APP_NAME } from "@oh-my-pi/pi-utils";
 import { $ } from "bun";
 
 const STATS_PROBE_TIMEOUT_MS = 500;
 const PROCESS_EXIT_POLL_MS = 50;
 const PROCESS_EXIT_POLLS = 10;
-const STATS_RUNTIME_IMAGES: Record<string, true> = { bun: true, node: true, omp: true, "omp-stats": true };
+const STATS_RUNTIME_IMAGES: Record<string, true> = {
+	bun: true,
+	node: true,
+	[APP_NAME]: true,
+	[`${APP_NAME}-stats`]: true,
+};
+
+/**
+ * Source-tree dev entry of the standalone dashboard (`bun packages/stats/src/index.ts`).
+ * Dev processes report a bare `bun`/`node` image, so the complete relative entry path is
+ * their only reliable identity. Boundaries accept absolute/relative POSIX and Windows paths
+ * (backslashes are normalized before matching) and quoted argv elements, while rejecting
+ * partial path segments and filenames (e.g. `index.tsx`, `mypackages/...`).
+ */
+const STATS_DEV_ENTRY_PATTERN = /(?:^|[/"'\s])packages\/stats\/src\/index\.ts(?:["'\s]|$)/;
 
 interface PortHolder {
 	pid: number;
@@ -16,7 +30,7 @@ interface PortHolder {
 }
 
 /** Header stamped on every dashboard response so reuse probes can identify us. */
-export const STATS_DASHBOARD_HEADER = "x-omp-stats-dashboard";
+export const STATS_DASHBOARD_HEADER = "x-omp-zh-stats-dashboard";
 
 /** Identity-header value for dashboards enforcing loopback-only, same-origin access. */
 export const STATS_DASHBOARD_SECURITY_VERSION = "2";
@@ -213,6 +227,31 @@ async function terminatePortHolder(holder: PortHolder): Promise<void> {
 	await Bun.sleep(PROCESS_EXIT_POLL_MS);
 }
 
+function normalizeProcessImage(image: string): string {
+	return image
+		.toLowerCase()
+		.replace(/\.exe$/, "")
+		.replace(/ \(deleted\)$/, "");
+}
+
+/**
+ * Whether an OS-reported image and command line identify a stats dashboard runtime.
+ * Covers the dedicated `omp-zh-stats` binary, the `omp-zh stats` subcommand, and the
+ * source-tree dev entry whose process image is only `bun` or `node`.
+ */
+export function hasStatsDashboardIdentity(image: string, commandLine: string): boolean {
+	const normalizedImage = normalizeProcessImage(image);
+	const normalizedCommand = commandLine.toLowerCase().replaceAll("\\", "/");
+	const statsBinaryName = `${APP_NAME}-stats`;
+	return (
+		normalizedImage === statsBinaryName ||
+		new RegExp(`(?:^|[/"'\\s])${statsBinaryName}(?:\\.exe)?(?:["'\\s]|$)`).test(normalizedCommand) ||
+		STATS_DEV_ENTRY_PATTERN.test(normalizedCommand) ||
+		(normalizedImage === APP_NAME && /(?:^|\s)stats(?:\s|$)/.test(normalizedCommand)) ||
+		new RegExp(`(?:^|/)${APP_NAME}(?:\\.exe)?["'\\s]+stats(?:["'\\s]|$)`).test(normalizedCommand)
+	);
+}
+
 async function reclaimStatsPort(port: number): Promise<"retry"> {
 	const holder = await findPortHolder(port);
 	if (!holder) {
@@ -222,20 +261,10 @@ async function reclaimStatsPort(port: number): Promise<"retry"> {
 		throw new Error(`Port ${port} is held by the current process (${holder.image}, PID ${holder.pid}).`);
 	}
 
-	const normalizedImage = holder.image
-		.toLowerCase()
-		.replace(/\.exe$/, "")
-		.replace(/ \(deleted\)$/, "");
-	const normalizedCommand = holder.commandLine.toLowerCase().replaceAll("\\", "/");
-	const hasStatsIdentity =
-		normalizedImage === "omp-stats" ||
-		/(?:^|[/"'\s])omp-stats(?:\.exe)?(?:["'\s]|$)/.test(normalizedCommand) ||
-		/\/packages\/stats\/src\/index\.ts(?:["'\s]|$)/.test(normalizedCommand) ||
-		(normalizedImage === "omp" && /(?:^|\s)stats(?:\s|$)/.test(normalizedCommand)) ||
-		/(?:^|\/)omp(?:\.exe)?["'\s]+stats(?:["'\s]|$)/.test(normalizedCommand);
-	if (!STATS_RUNTIME_IMAGES[normalizedImage] || !hasStatsIdentity) {
+	const normalizedImage = normalizeProcessImage(holder.image);
+	if (!STATS_RUNTIME_IMAGES[normalizedImage] || !hasStatsDashboardIdentity(holder.image, holder.commandLine)) {
 		throw new Error(
-			`Port ${port} is in use by ${holder.image} (PID ${holder.pid}), which is not identifiable as an omp stats dashboard; refusing to stop it.`,
+			`Port ${port} is in use by ${holder.image} (PID ${holder.pid}), which is not identifiable as an ${APP_NAME} stats dashboard; refusing to stop it.`,
 		);
 	}
 

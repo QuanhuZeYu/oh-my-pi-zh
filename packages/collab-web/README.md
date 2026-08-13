@@ -1,6 +1,6 @@
 # @oh-my-pi/collab-web
 
-Web client for [omp collab sessions](../../docs/collab.md). Paste a `/collab` link into the browser and you get the same live session guests see in the TUI: streaming transcript, tool-call cards, subagent panel with live transcripts, and a composer that prompts (or interrupts) the host agent.
+Web client for [omp-zh collab sessions](../../docs/collab.md). Paste a `/collab` link into the browser and you get the same live session guests see in the TUI: streaming transcript, tool-call cards, subagent panel with live transcripts, and a composer that prompts (or interrupts) the host agent.
 
 ## Quick start
 
@@ -12,7 +12,7 @@ bun run dev
 bun run mock-host
 ```
 
-Host a session from any omp instance (`/collab`, or `/collab ws://localhost:7466` to use the mock relay), then paste the printed link into the connect screen. Deep links work too: `http://localhost:3000/#<roomId>.<key>` auto-connects on load.
+Host a session from any omp-zh instance with an explicit relay (`/collab ws://localhost:7466` for the mock relay), or configure `collab.relayUrl` before using bare `/collab`. Then paste the printed link into the connect screen. Deep links work too: `http://localhost:3000/#relay.example.com/r/<roomId>.<key>` keeps the local web UI origin separate from the explicit relay origin and auto-connects on load.
 
 ## Build & deploy
 
@@ -20,10 +20,10 @@ Host a session from any omp instance (`/collab`, or `/collab ws://localhost:7466
 bun run build   # static site in dist/
 ```
 
-`dist/` is a fully static SPA — host it anywhere. JS/CSS bundles are content-hashed; favicons, `manifest.webmanifest`, `robots.txt`, `sitemap.xml`, and `og-image.png` come from `public/` and are emitted at the site root under stable names (canonical URL: `https://my.omp.sh/`). Two runtime requirements:
+`dist/` is a fully static SPA — host it anywhere. JS/CSS bundles are content-hashed; favicons, `manifest.webmanifest`, `robots.txt`, `sitemap.xml`, and `og-image.png` come from `public/` and are emitted at the site root under stable names. The inherited public metadata still names the upstream `https://my.omp.sh/` deployment; this fork does not operate that service. Two runtime requirements:
 
 - **Secure context**: room keys are unwrapped with WebCrypto (`crypto.subtle`), which browsers expose only on `https://` or `localhost`.
-- **Relay reachability**: the client connects straight to the relay over WebSocket (`wss://` for anything that isn't localhost). The default relay is `wss://my.omp.sh`; bare `<roomId>.<key>` links resolve against it (legacy `<roomId>#<key>` and `%23`-mangled links still parse).
+- **Relay reachability**: the client connects straight to the relay over WebSocket (`wss://` for anything that isn't localhost). Direct links must include a relay host, such as `relay.example.com/r/<roomId>.<key>`; a bare room secret is rejected. Complete old upstream wrappers such as `https://my.omp.sh/#<roomId>#<key>` and their `%23`-mangled variants still parse because the wrapper supplies the relay host, not because it is a default.
 
 The room key never leaves the URL fragment — it is not sent to the relay or any server.
 

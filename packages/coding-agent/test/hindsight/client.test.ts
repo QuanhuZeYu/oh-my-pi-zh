@@ -30,6 +30,23 @@ describe("HindsightApi fetch cancellation", () => {
 		expect(requestSignal?.aborted).toBe(true);
 		expect(requestSignal?.reason).toBe(caller.signal.reason);
 	});
+
+	it("identifies outbound requests as omp-zh", async () => {
+		const requestHeaders: Headers[] = [];
+		const fetchStub = Object.assign(
+			async (_input: FetchInput, init?: FetchInit) => {
+				requestHeaders.push(new Headers(init?.headers));
+				return Response.json({ results: [] });
+			},
+			{ preconnect: globalThis.fetch.preconnect },
+		);
+		vi.spyOn(globalThis, "fetch").mockImplementation(fetchStub);
+
+		const client = new HindsightApi({ baseUrl: "https://hindsight.example" });
+		await client.recall("bank", "query");
+
+		expect(requestHeaders[0]?.get("user-agent")).toBe("omp-zh");
+	});
 });
 
 describe("HindsightApi per-op timeouts", () => {

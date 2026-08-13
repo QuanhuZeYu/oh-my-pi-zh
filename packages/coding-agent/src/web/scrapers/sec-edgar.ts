@@ -178,7 +178,7 @@ export const handleSecEdgar: SpecialHandler = async (
 			timeout,
 			signal,
 			headers: {
-				"User-Agent": "CodingAgent/1.0 (research tool)",
+				"User-Agent": "omp-zh-web-fetch/1.0 contact=https://github.com/QuanhuZeYu/oh-my-pi-zh",
 				Accept: "application/json",
 			},
 		});

@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { APP_NAME } from "@oh-my-pi/pi-utils";
 /**
  * Harbor benchmark runner for the local `omp` build.
  *
@@ -128,7 +129,20 @@ function defaultConfig(): Config {
 	};
 }
 
-const HELP = `metaharness runner (local omp)
+function assertSupportedInstallConfig(cfg: Config): void {
+	if (cfg.install !== "source") {
+		throw new Error(
+			`--install ${cfg.install} is disabled: omp-zh does not yet own every npm package and native-leaf coordinate; use --install source or --binary`,
+		);
+	}
+	if (cfg.tarball) throw new Error("--tarball is disabled with the local npm install mode");
+	if (cfg.version) throw new Error("--version is disabled with the published npm install mode");
+	if (!cfg.build && !cfg.binaryArm64 && !cfg.binaryX64) {
+		throw new Error("--no-build is disabled with the local npm install mode");
+	}
+}
+
+const HELP = `metaharness runner (local omp-zh)
 
 Usage: metaharness harbor [options] [-- <extra harbor args>]
 
@@ -138,16 +152,17 @@ Commands:
 Model / agent:
   -m, --model <provider/model>   Model (repeatable). Default anthropic/claude-sonnet-4-6
       --agent <name>             omp (default) | oracle | nop | any harbor agent
-      --install <source|local|published> omp install mode (default: source).
+      --install <source|local|published> omp-zh install mode (default: source).
                                  source = mount /work/pi read-only + prebuilt linux deps tree; TS changes
-                                 apply per-trial with no rebuild. local = pack a tarball. published = npm.
-      --version <v>              omp version for published install (default: latest)
+                                 apply per-trial with no rebuild. npm local/published modes are disabled.
+      --version <v>              Disabled with the published npm install mode
       --thinking <level>         off|minimal|low|medium|high|xhigh|max
 
-      --tarball <path>           Reuse a prebuilt omp tarball (implies --install local, --no-build)
-      --no-build                 Skip packing; reuse newest tarball in bench dir (--install local)
-      --agent-arg <arg>          Extra arg forwarded verbatim to the in-container omp CLI (repeatable)
-      --env <KEY[=VALUE]>        Forward env into omp container (repeatable).
+      --tarball <path>           Disabled with the local npm install mode
+      --no-build                 Disabled with the local npm install mode
+      --binary <path>            Self-contained omp-zh binary; infer arm64/x64 from filename (repeatable)
+      --agent-arg <arg>          Extra arg forwarded verbatim to the in-container omp-zh CLI (repeatable)
+      --env <KEY[=VALUE]>        Forward env into omp-zh container (repeatable).
                                  KEY alone forwards host value; host PI_* auto-forwarded.
 
 Dataset / scale:
@@ -163,7 +178,7 @@ Gateway (auth, no keys in container):
       --gateway-token <tok>      Default "no-auth" (gateway runs --no-auth)
       --providers <csv>          Providers to route (default: model provider + anthropic,openai-codex)
       --no-gateway               Pass host provider API keys into containers instead
-      --web-search               Enable omp web_search (off by default; can't auth via gateway)
+      --web-search               Enable omp-zh web_search (off by default; can't auth via gateway)
       --allow-host <host>        harbor --allow-agent-host (repeatable)
 
 Environment:
@@ -368,6 +383,7 @@ export function parseArgs(argv: string[]): Config {
 		// host.docker.internal doesn't exist on vmnet; containers reach the host at the bridge address.
 		if (cfg.gatewayUrl === DOCKER_GATEWAY_URL) cfg.gatewayUrl = VMNET_GATEWAY_URL;
 	}
+	assertSupportedInstallConfig(cfg);
 	return cfg;
 }
 
@@ -433,6 +449,7 @@ export function resolveResumeConfig(cli: Config): Config {
 	cfg.dryRun = cli.dryRun;
 	cfg.cleanup = cli.cleanup;
 	cfg.cleanupForce = cli.cleanupForce;
+	assertSupportedInstallConfig(cfg);
 	return cfg;
 }
 // ──────────────────────────────────────────────────────────────────── helpers
@@ -1539,6 +1556,7 @@ interface BenchmarkRun {
 }
 
 async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
+	assertSupportedInstallConfig(cfg);
 	if (!which("harbor")) {
 		throw new Error("harbor not found on PATH. Install with: uv tool install harbor");
 	}
@@ -1611,7 +1629,7 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 			process.stdout.write(bold("models.yml:\n"));
 			process.stdout.write(`${fs.readFileSync(modelsYaml, "utf8")}\n`);
 		}
-		process.stdout.write(bold("omp env:\n"));
+		process.stdout.write(bold(`${APP_NAME} env:\n`));
 		for (const key in harborEnv) {
 			if (key === "OMP_BENCH_FORWARD_ENV") continue;
 			if (key.startsWith("OMP_BENCH_") || key === "PYTHONPATH") process.stdout.write(`  ${key}=${harborEnv[key]}\n`);

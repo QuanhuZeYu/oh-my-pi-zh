@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [17.2.12-zh.1] - 2026-08-12
+
+### Changed
+
+- Renamed the standalone dashboard command and embedded runtime assets to the `omp-zh-stats` identity.
+
 ## [17.2.10] - 2026-08-06
 
 ### Changed

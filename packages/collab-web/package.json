@@ -3,17 +3,17 @@
   "name": "@oh-my-pi/collab-web",
   "version": "16.3.6",
   "private": true,
-  "description": "Browser guest client and local relay tools for omp collab live sessions",
-  "homepage": "https://omp.sh",
+  "description": "Browser guest client and local relay tools for omp-zh collab live sessions",
+  "homepage": "https://github.com/QuanhuZeYu/oh-my-pi-zh",
   "author": "Can Boluk",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/can1357/oh-my-pi.git",
+    "url": "git+https://github.com/QuanhuZeYu/oh-my-pi-zh.git",
     "directory": "packages/collab-web"
   },
   "bugs": {
-    "url": "https://github.com/can1357/oh-my-pi/issues"
+    "url": "https://github.com/QuanhuZeYu/oh-my-pi-zh/issues"
   },
   "keywords": [
     "collab",

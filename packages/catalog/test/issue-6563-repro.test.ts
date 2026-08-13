@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { anthropicModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { VERSION } from "@oh-my-pi/pi-utils";
 
 const PROVIDER_BASE_URL = "https://api.anthropic.com";
 
@@ -51,10 +52,14 @@ function anthropicModelsResponse(): Response {
 describe("issue #6563 — anthropic discovery base URL missing /v1", () => {
 	it("fetches /v1/models even when the registry passes a bare host base URL", async () => {
 		const requestedUrls: string[] = [];
-		const fetchMock = (async (input: string | URL | Request): Promise<Response> => {
+		const catalogUserAgents: Array<string | null> = [];
+		const fetchMock = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
 			const url = String(input instanceof Request ? input.url : input);
 			requestedUrls.push(url);
-			if (url === "https://catalog.stencil.so/models.json.zstd") return modelsDevResponse();
+			if (url === "https://catalog.stencil.so/models.json.zstd") {
+				catalogUserAgents.push(new Headers(init?.headers).get("User-Agent"));
+				return modelsDevResponse();
+			}
 			if (url === `${PROVIDER_BASE_URL}/v1/models`) return anthropicModelsResponse();
 			return new Response("not found", { status: 404 });
 		}) as typeof fetch;
@@ -69,6 +74,7 @@ describe("issue #6563 — anthropic discovery base URL missing /v1", () => {
 		// and returned null — which let a stale text-only cache row survive.
 		expect(requestedUrls).toContain(`${PROVIDER_BASE_URL}/v1/models`);
 		expect(requestedUrls).not.toContain(`${PROVIDER_BASE_URL}/models`);
+		expect(catalogUserAgents).toContain(`omp-zh/${VERSION} (+https://github.com/QuanhuZeYu/oh-my-pi-zh)`);
 		expect(models).not.toBeNull();
 
 		const opus5 = models?.find(m => m.id === "claude-opus-5");

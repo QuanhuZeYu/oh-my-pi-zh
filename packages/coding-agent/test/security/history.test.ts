@@ -102,6 +102,23 @@ describe("security history and dispositions", () => {
 		expect(finding.id).toBe(bundle.scan.findingIds[0]);
 	});
 
+	test("SARIF driver informationUri identifies the fork repository", async () => {
+		const bundle = await importSarif(
+			{
+				version: "2.1.0",
+				runs: [{ tool: { driver: { name: "Fixture scanner", version: "9.1.2" } }, results: [] }],
+			},
+			{ repositoryRoot },
+		);
+		const exported = exportSecurityBundleToSarif(bundle);
+		const run = (
+			exported.runs as Array<{ tool: { driver: { name?: string; version?: string; informationUri?: string } } }>
+		)[0];
+		expect(run?.tool.driver.name).toBe("Fixture scanner");
+		expect(run?.tool.driver.version).toBe("9.1.2");
+		expect(run?.tool.driver.informationUri).toBe("https://github.com/QuanhuZeYu/oh-my-pi-zh");
+	});
+
 	test("SARIF base URI escapes repository path characters", async () => {
 		const specialRoot = path.join(temporaryRoot, "repo with #hash");
 		await fs.mkdir(specialRoot);

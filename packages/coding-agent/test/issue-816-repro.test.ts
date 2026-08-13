@@ -42,7 +42,7 @@ describe("issue #816 — plan mode pendingModelSwitch leak", () => {
 				},
 			}),
 			sessionManager: SessionManager.create(tempDir.path(), tempDir.path()),
-			settings: Settings.isolated(),
+			settings: Settings.instance,
 			modelRegistry,
 		});
 		mode = new InteractiveMode(session, "test");

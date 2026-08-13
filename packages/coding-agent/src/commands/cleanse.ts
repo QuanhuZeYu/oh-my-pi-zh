@@ -1,4 +1,4 @@
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { APP_NAME, postmortem } from "@oh-my-pi/pi-utils";
 import { Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { runCleanseCommand } from "../cleanse";
 import { cleanseHelp as commandHelp } from "../cli/command-help";
@@ -25,11 +25,11 @@ export default class Cleanse extends Command {
 	};
 
 	static examples = [
-		"omp cleanse",
-		"omp cleanse -n 4",
-		"omp cleanse -m opus",
-		"omp cleanse -t",
-		"omp cleanse --agents 12 --model anthropic/claude-opus-4-6",
+		`${APP_NAME} cleanse`,
+		`${APP_NAME} cleanse -n 4`,
+		`${APP_NAME} cleanse -m opus`,
+		`${APP_NAME} cleanse -t`,
+		`${APP_NAME} cleanse --agents 12 --model anthropic/claude-opus-4-6`,
 	];
 
 	async run(): Promise<void> {

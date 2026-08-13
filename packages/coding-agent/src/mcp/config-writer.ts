@@ -1,7 +1,7 @@
 /**
  * MCP Configuration File Writer
  *
- * Utilities for reading/writing .omp/mcp.json files at user or project level.
+ * Utilities for reading/writing .omp-zh/mcp.json files at user or project level.
  */
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";

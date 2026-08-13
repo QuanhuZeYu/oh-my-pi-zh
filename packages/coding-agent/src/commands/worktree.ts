@@ -2,7 +2,7 @@
  * List and clean up agent-managed git worktrees under `~/.omp/wt`.
  */
 
-import { getProjectDir } from "@oh-my-pi/pi-utils";
+import { APP_NAME, getProjectDir } from "@oh-my-pi/pi-utils";
 import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { worktreeHelp as commandHelp } from "../cli/command-help";
 import { clearWorktrees, listWorktrees } from "../cli/worktree-cli";
@@ -37,11 +37,11 @@ export default class Worktree extends Command {
 	};
 
 	static examples = [
-		"omp worktree",
-		"omp worktree list --json",
-		"omp worktree clear",
-		"omp worktree clear --dry-run",
-		"omp worktree clear --all",
+		`${APP_NAME} worktree`,
+		`${APP_NAME} worktree list --json`,
+		`${APP_NAME} worktree clear`,
+		`${APP_NAME} worktree clear --dry-run`,
+		`${APP_NAME} worktree clear --all`,
 	];
 
 	async run(): Promise<void> {

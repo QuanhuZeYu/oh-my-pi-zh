@@ -1,14 +1,14 @@
 # @oh-my-pi/pi-utils
 
-Shared utilities for [oh-my-pi](https://github.com/can1357/oh-my-pi) packages. Zero ceremony, Bun-first.
+Shared utilities for the [oh-my-pi-zh](https://github.com/QuanhuZeYu/oh-my-pi-zh) fork. Internal package names remain under `@oh-my-pi`.
 
 ## Notable modules
 
 | Module | Purpose |
 | --- | --- |
-| `logger` | Centralized logger writing to `~/.omp/logs/` with rotation (TUI-safe — never stdout) |
+| `logger` | Centralized logger writing to `~/.omp-zh/logs/` with rotation (TUI-safe — never stdout) |
 | `prompt` | Handlebars-based prompt templating and formatting helpers |
-| `dirs` | Path helpers for omp config directories (`~/.omp`, XDG-aware on Linux) |
+| `dirs` | Path helpers for omp-zh config directories (`~/.omp-zh`, XDG-aware on Linux) |
 | `stream` | `readStream` / `readLines` helpers over `ReadableStream` |
 | `ptree` / `procmgr` | Process trees, `ChildProcess` wrapper, process lifecycle management |
 | `postmortem` | Cleanup callbacks on exit, signals, and fatal exceptions |
@@ -32,5 +32,5 @@ Ships TypeScript source directly (no build step); requires Bun ≥ 1.3.14.
 
 ## References
 
-- [Monorepo README](https://github.com/can1357/oh-my-pi#readme)
+- [Monorepo README](https://github.com/QuanhuZeYu/oh-my-pi-zh#readme)
 - [CHANGELOG](./CHANGELOG.md)

@@ -17,6 +17,7 @@ import { daemonClientForGlobal } from "../../../launch/client";
 import { describeQuietly, stopQuietly, waitReady } from "../../../launch/ensure";
 import { resolveWorkerSpawnCmd } from "../../../subprocess/worker-client";
 import { throwIfAborted } from "../../tool-errors";
+import { RELAY_IDENTITY_HEADER, RELAY_IDENTITY_VALUE } from "./server";
 
 /** Stable broker daemon name for the relay server. */
 export const RELAY_DAEMON_NAME = "omp.browser.relay";
@@ -28,12 +29,12 @@ const PROBE_TIMEOUT_MS = 1_500;
 /** probe→describe→start rounds; bounds cross-process races and wedged-relay replacement. */
 const ENSURE_ATTEMPTS = 3;
 
-/** True when the relay HTTP server answers /json/version at all (200 = extension connected, 503 = waiting for it). */
+/** True only for this fork's relay (200 = extension connected, 503 = waiting for it). */
 export async function probeRelayServer(cdpUrl: string): Promise<boolean> {
 	try {
 		const res = await fetch(`${cdpUrl}/json/version`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
 		await res.body?.cancel();
-		return res.ok || res.status === 503;
+		return (res.ok || res.status === 503) && res.headers.get(RELAY_IDENTITY_HEADER) === RELAY_IDENTITY_VALUE;
 	} catch {
 		return false;
 	}

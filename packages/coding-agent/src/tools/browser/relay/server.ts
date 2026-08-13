@@ -12,6 +12,7 @@
  * Binds loopback only: anything that can reach this port can drive the
  * user's logged-in browser.
  */
+import { APP_NAME } from "@oh-my-pi/pi-utils";
 import { RelayBridge } from "./bridge";
 
 /** Options for {@link startRelayServer}. */
@@ -41,8 +42,18 @@ type RelayWebSocket = Bun.ServerWebSocket<SocketData>;
 const WS_KEEPALIVE_MS = 30_000;
 /** Screenshots travel base64-encoded through both websocket legs. */
 const MAX_PAYLOAD_BYTES = 256 * 1024 * 1024;
-/** Default appearance of the omp tab group. */
-const DEFAULT_GROUP = { title: "omp", color: "cyan" } as const;
+/** Default appearance of the app's tab group. */
+const DEFAULT_GROUP = { title: APP_NAME, color: "cyan" } as const;
+/** HTTP identity checked before a process adopts an already-bound relay port. */
+export const RELAY_IDENTITY_HEADER = "X-OMP-Relay-Identity";
+export const RELAY_IDENTITY_VALUE = "omp-zh-browser-relay-v1";
+
+function discoveryResponse(body: unknown, status = 200): Response {
+	return Response.json(body, {
+		status,
+		headers: { [RELAY_IDENTITY_HEADER]: RELAY_IDENTITY_VALUE },
+	});
+}
 
 /** Start the relay server on 127.0.0.1. Throws if the port is taken. */
 export function startRelayServer(opts: RelayServerOptions): RelayServer {
@@ -81,9 +92,9 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 			if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
 			if (path === "/json/version") {
 				if (!bridge.ready) {
-					return Response.json({ error: "relay extension is not connected" }, { status: 503 });
+					return discoveryResponse({ error: "relay extension is not connected" }, 503);
 				}
-				return Response.json(bridge.versionInfo(`ws://127.0.0.1:${opts.port}/cdp`));
+				return discoveryResponse(bridge.versionInfo(`ws://127.0.0.1:${opts.port}/cdp`));
 			}
 			if (path === "/json" || path === "/json/list") {
 				return Response.json(bridge.listTargets());

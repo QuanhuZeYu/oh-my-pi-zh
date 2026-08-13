@@ -14,6 +14,7 @@ afterEach(() => {
 describe("legacy MCP HTTP+SSE transport", () => {
 	it("reads the endpoint event as a POST URL and receives JSON-RPC responses from the stream", async () => {
 		let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+		let initializeParams: Record<string, unknown> | undefined;
 		const postTargets: string[] = [];
 
 		server = Bun.serve({
@@ -38,6 +39,7 @@ describe("legacy MCP HTTP+SSE transport", () => {
 					if (!streamController) return new Response("SSE stream not open", { status: 500 });
 
 					if ("id" in body && "method" in body && body.method === "initialize") {
+						initializeParams = body.params;
 						streamController.enqueue(
 							encoder.encode(
 								`event: message\ndata: ${JSON.stringify({
@@ -78,6 +80,7 @@ describe("legacy MCP HTTP+SSE transport", () => {
 			const tools = await listTools(connection);
 
 			expect(postTargets).toContain("/mcp/messages/?session_id=legacy-session");
+			expect(initializeParams?.clientInfo).toEqual({ name: "omp-zh-coding-agent", version: "1.0.0" });
 			expect(tools).toEqual([{ name: "crawl", inputSchema: { type: "object" } }]);
 		} finally {
 			await connection.transport.close();

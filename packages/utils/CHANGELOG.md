@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [17.2.12-zh.1] - 2026-08-12
+
+### Changed
+
+- Centralized the fork identity as `omp-zh` and moved default config, state, cache, log, and project paths to `.omp-zh`-owned locations.
+
 ## [17.2.11] - 2026-08-07
 
 ### Added

@@ -10,8 +10,8 @@
 
 import type { ParsedCollabLink } from "@oh-my-pi/pi-wire";
 import {
-	DEFAULT_RELAY_URL,
 	ENVELOPE_HEADER_LENGTH,
+	LEGACY_RELAY_URL,
 	ROOM_ID_BYTES,
 	ROOM_KEY_BYTES,
 	WRITE_TOKEN_BYTES,
@@ -19,7 +19,7 @@ import {
 
 export { COLLAB_PROTO } from "@oh-my-pi/pi-wire";
 export type { ParsedCollabLink };
-export { DEFAULT_RELAY_URL, ENVELOPE_HEADER_LENGTH, ROOM_ID_BYTES };
+export { ENVELOPE_HEADER_LENGTH, LEGACY_RELAY_URL, ROOM_ID_BYTES };
 
 const ROOM_PATH_RE = /^\/r\/([A-Za-z0-9_-]{10,64})(?:\.([A-Za-z0-9_-]+))?$/;
 const BARE_LINK_RE = /^([A-Za-z0-9_-]{10,64})[#.]([A-Za-z0-9_-]+)$/;
@@ -112,9 +112,9 @@ function normalizeRelayOrigin(relayUrl: string): { origin: string } | { error: s
 }
 
 /**
- * Render the shareable link. Compact forms: the default relay collapses to
- * `<roomId>.<key>`; custom wss relays drop the scheme (`host[:port]/r/…`);
- * plain-ws localhost relays keep the full `ws://` URL.
+ * Render the shareable link. Every link names its relay host. Secure wss
+ * relays drop the scheme (`host[:port]/r/…`); plain-ws localhost relays keep
+ * the full `ws://` URL.
  *
  * The room secret is dot-joined (`<roomId>.<key>`) rather than `#`-joined:
  * RFC 3986 forbids a raw `#` inside a fragment, so strict URL stacks (macOS
@@ -135,22 +135,25 @@ export function formatCollabLink(relayUrl: string, roomId: string, key: Uint8Arr
 		secret.set(writeToken, key.byteLength);
 	}
 	const keyText = encodeBase64Url(secret);
-	if (normalized.origin === DEFAULT_RELAY_URL) return `${roomId}.${keyText}`;
 	const compact = normalized.origin.startsWith("wss://")
 		? normalized.origin.slice("wss://".length)
 		: normalized.origin;
 	return `${compact}/r/${roomId}.${keyText}`;
 }
 
+function qualifyWrappedCollabLink(url: URL, inner: string): string {
+	const bare = BARE_LINK_RE.exec(inner);
+	return bare ? `${url.origin}/r/${bare[1]}.${bare[2]}` : inner;
+}
+
 export function parseCollabLink(link: string): ParsedCollabLink | { error: string } {
 	// Lenient input: terminals that open OSC 8 links through strict URL stacks
 	// (macOS Foundation) percent-encode the legacy second `#` to `%23`.
 	let text = link.trim().replace(/%23/gi, "#");
-	// Bare `<roomId>.<key>` (legacy `<roomId>#<key>`) → default relay.
-	const bare = BARE_LINK_RE.exec(text);
-	if (bare) text = `${DEFAULT_RELAY_URL}/r/${bare[1]}.${bare[2]}`;
+	// A room secret alone cannot identify which relay should receive it.
+	if (BARE_LINK_RE.test(text)) return { error: "Collab link must include an explicit relay host" };
 	// Scheme-less `host[:port]/r/…` → wss.
-	else if (!text.includes("://")) text = `wss://${text}`;
+	if (!text.includes("://")) text = `wss://${text}`;
 	let url: URL;
 	try {
 		url = new URL(text);
@@ -159,7 +162,7 @@ export function parseCollabLink(link: string): ParsedCollabLink | { error: strin
 	}
 	if ((url.protocol === "http:" || url.protocol === "https:") && url.hash) {
 		const inner = url.hash.startsWith("#") ? url.hash.slice(1) : url.hash;
-		const parsed = parseCollabLink(inner);
+		const parsed = parseCollabLink(qualifyWrappedCollabLink(url, inner));
 		if (!("error" in parsed)) return parsed;
 	}
 	const normalized = normalizeRelayOrigin(url.origin);
@@ -170,7 +173,9 @@ export function parseCollabLink(link: string): ParsedCollabLink | { error: strin
 		// fragment. http(s) links are handled once above so invalid fragments
 		// fall through to direct relay validation instead of double-recursing.
 		const inner = url.hash.startsWith("#") ? url.hash.slice(1) : url.hash;
-		if (inner && url.protocol !== "http:" && url.protocol !== "https:") return parseCollabLink(inner);
+		if (inner && url.protocol !== "http:" && url.protocol !== "https:") {
+			return parseCollabLink(qualifyWrappedCollabLink(url, inner));
+		}
 		return { error: "Collab link must contain a /r/<roomId> path" };
 	}
 	const roomId = match[1] as string;

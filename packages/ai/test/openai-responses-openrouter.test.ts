@@ -395,6 +395,14 @@ describe("OpenRouter Responses request shape", () => {
 		expect(headers.get("X-OpenRouter-Cache-TTL")).toBe("7");
 	});
 
+	it("attributes default OpenRouter traffic to the fork", async () => {
+		const { headers } = await captureRequest(buildOpenRouterResponsesModel());
+
+		expect(headers.get("User-Agent")).toMatch(/^omp-zh\//);
+		expect(headers.get("HTTP-Referer")).toBe("https://github.com/QuanhuZeYu/oh-my-pi-zh");
+		expect(headers.get("X-OpenRouter-Title")).toBe("OMP-ZH");
+	});
+
 	it("omits native reasoning history for OpenRouter Anthropic turns", async () => {
 		const nativeItem = {
 			type: "reasoning",
