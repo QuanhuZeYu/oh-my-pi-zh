@@ -1,29 +1,31 @@
 # Collab: Live Session Sharing
 
-`/collab` shares your running session with other omp instances in real time. Guests render the **same session natively in their own TUI** — streaming assistant text, tool-call cards, footer state (cwd, model, context %, cost), ctrl+o expansion, `/dump` — no terminal mirroring. Guests can prompt and interrupt the agent; the host machine runs the agent and all tools.
+`/collab` shares your running session with other omp-zh instances in real time. Guests render the **same session natively in their own TUI** — streaming assistant text, tool-call cards, footer state (cwd, model, context %, cost), ctrl+o expansion, `/dump` — no terminal mirroring. Guests can prompt and interrupt the agent; the host machine runs the agent and all tools.
+
+This fork ships with no relay or `/share` server configured. To host, pass a relay host to `/collab` or set `collab.relayUrl`; bare `/collab` is rejected while that setting is empty. The fork does not operate `my.omp.sh`.
 
 ## Quick start
 
 Host:
 
 ```
-/collab
+/collab relay.example.com
 ```
 
 prints
 
 ```
 Collab session started!
- • Join from another terminal: omp join "mgAYTZwEnpRQtca0CTgn-Q.gdJUbTovD94ofDaa8YvhY0-ty16w4fn8PgB6PLnoA30"
- • or any web browser: my.omp.sh/#mgAYTZwEnpRQtca0CTgn-Q.gdJUbTovD94ofDaa8YvhY0-ty16w4fn8PgB6PLnoA30
+ • Join from another terminal: omp-zh join "relay.example.com/r/mgAYTZwEnpRQtca0CTgn-Q.gdJUbTovD94ofDaa8YvhY0-ty16w4fn8PgB6PLnoA30"
+ • or any web browser: https://relay.example.com/#relay.example.com/r/mgAYTZwEnpRQtca0CTgn-Q.gdJUbTovD94ofDaa8YvhY0-ty16w4fn8PgB6PLnoA30
 ```
 
-The browser line is click-to-join (an OSC 8 hyperlink to the full `https://` deep link): the relay serves the web guest client at `/`, and the room id + key ride in the URL fragment. From another omp (any directory, any machine), either form works:
+The browser line is click-to-join (an OSC 8 hyperlink to the full `https://` deep link): when the selected relay serves the web guest client at `/`, the room id + key ride in the URL fragment. From another omp-zh instance (any directory, any machine), either form works:
 
 Running `/collab` or `/collab view` starts or displays the active hosting session, rendering both the terminal/browser join links and their corresponding QR codes.
 
 ```
-/join my.omp.sh/#mgAYTZwEnpRQtca0CTgn-Q.gdJU…
+/join relay.example.com/r/mgAYTZwEnpRQtca0CTgn-Q.gdJU…
 ```
 
 The guest's previous session is restored on `/leave` (or when the host stops).
@@ -32,9 +34,9 @@ The guest's previous session is restored on `/leave` (or when the host stops).
 
 | Command           | Effect                                                                              |
 | ----------------- | ----------------------------------------------------------------------------------- |
-| `/collab`         | Start sharing full-control (or re-print the link/QR when already hosting)           |
-| `/collab <relay>` | Start sharing through a specific relay (`relay.example.com`, `ws://localhost:7475`) |
-| `/collab view`    | Start sharing read-only (or re-print the link/QR when already hosting)              |
+| `/collab`         | Use configured `collab.relayUrl`; reject when it is empty (or re-print an active link/QR) |
+| `/collab <relay>` | Start sharing through an explicit relay (`relay.example.com`, `ws://localhost:7475`)      |
+| `/collab view [relay]` | Start read-only through an explicit or configured relay (or re-print an active link/QR) |
 | `/collab status`  | Show link + participants                                                            |
 | `/collab stop`    | Stop sharing                                                                        |
 | `/join <link>`    | Join a shared session as a guest                                                    |
@@ -42,11 +44,10 @@ The guest's previous session is restored on `/leave` (or when the host stops).
 
 ## Link format
 
-Accepted by `/join <link>` and `omp join "<link>"`:
+Accepted by `/join <link>` and `omp-zh join "<link>"`:
 
 ```
-<roomId>.<key>                                                    → default relay (wss://my.omp.sh)
-<roomId>#<key>                                                    → legacy bare form
+my.omp.sh/r/<roomId>.<key>                                       → legacy upstream relay link, wss:// inferred
 host[:port]/r/<roomId>.<key>                                     → custom relay, wss:// inferred
 host[:port]/r/<roomId>#<key>                                     → legacy direct relay form
 https://host[:port]/r/<roomId>.<key>                             → direct relay URL, normalized to wss://
@@ -57,7 +58,7 @@ https://web-host[:port][/<path>]/#<relay-link>                   → browser UI 
 https://web.example/collab/#relay.example.com/r/<roomId>.<key>   → web UI and relay on different hosts
 ```
 
-`<link>` / `<relay-link>` are parsed recursively as any accepted link above. For `http(s)` browser wrappers with a parseable fragment, the fragment wins before the HTTP host/path are treated as a relay. This lets `https://web.example/collab/#relay.example.com/r/<roomId>.<key>` open the web UI at `web.example` while joining `wss://relay.example.com/r/<roomId>`. If the fragment is not a complete collab link, parsing falls back to the legacy direct relay form, so `https://relay.example.com/r/<roomId>#<key>` still means relay `relay.example.com`.
+`<link>` / `<relay-link>` are parsed recursively as any accepted link above. A bare `<roomId>.<key>` or `<roomId>#<key>` is rejected because it does not identify a relay. Complete old `my.omp.sh` links remain parse-compatible, but that host is not a fork default or fork-operated service. Inside a complete browser wrapper such as `https://my.omp.sh/#<roomId>.<key>`, the wrapper host explicitly supplies that relay, preserving old shared links. For `http(s)` wrappers with a complete relay link in the fragment, the fragment wins before the HTTP host/path are treated as a relay. This lets `https://web.example/collab/#relay.example.com/r/<roomId>.<key>` open the web UI at `web.example` while joining `wss://relay.example.com/r/<roomId>`. If the fragment is not a complete collab link, parsing falls back to the legacy direct relay form, so `https://relay.example.com/r/<roomId>#<key>` still means relay `relay.example.com`.
 
 The trailing `.<key>` or `#<key>` part is the room secret, base64url-encoded, in one of two strengths:
 
@@ -96,19 +97,19 @@ When a guest joins during an assistant turn, that in-flight turn appears on the 
 
 ## Web client
 
-`packages/collab-web` is a standalone browser client for the same links — no omp install needed on the guest side. The relay serves it at `/`, which is what makes the `/collab` deep link click-to-join: `https://<relay>/#<link>` loads the client and auto-connects from the fragment. It renders the live transcript (streaming text, thinking, tool cards), a subagent panel with on-demand transcripts, and a composer with the same guest powers (prompt, interrupt, hub actions). Run `bun run dev` in the package for a local instance, `bun run mock-host` for an offline scripted host to develop against, and `bun run build` to emit a static `dist/` deployable anywhere (HTTPS required for WebCrypto). The client never talks to anything but the relay, and the key stays in the URL fragment.
+`packages/collab-web` is a standalone browser client for the same links — no omp-zh install needed on the guest side. A relay may serve it at `/`, which makes a generated deep link click-to-join: `https://<web-host>/#<relay-link>` loads the client and auto-connects from the fragment. It renders the live transcript (streaming text, thinking, tool cards), a subagent panel with on-demand transcripts, and a composer with the same guest powers (prompt, interrupt, hub actions). Run `bun run dev` in the package for a local instance, `bun run mock-host` for an offline scripted host to develop against, and `bun run build` to emit a static `dist/` deployable anywhere (HTTPS required for WebCrypto). The client never talks to anything but the selected relay, and the key stays in the URL fragment.
 
 Set `collab.webUrl` when the browser UI is hosted separately from the websocket relay. When empty, `/collab` derives `http(s)://host[:port]` from `collab.relayUrl`; explicit web UI URLs must use `https://` except for `http://localhost` development origins. The generated browser URL still carries the relay-specific collab link in the fragment.
 
 ## Settings
 
-| Setting               | Default               | Meaning                                                                                                        |
-| --------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `collab.relayUrl`     | `wss://my.omp.sh`     | Relay used by `/collab` when no relay is passed inline                                                         |
-| `collab.webUrl`       | empty                 | Browser UI URL for `/collab` links; empty derives from relay; explicit `http://` is allowed only for localhost |
-| `collab.displayName`  | OS username           | Name shown to other participants                                                                               |
-| `share.serverUrl`     | `https://my.omp.sh/s` | Share viewer/upload base used by `/share` (links are `<base>/<id>#<key>`)                                      |
-| `share.redactSecrets` | `true`                | Run the secret obfuscator over `/share` snapshots before upload                                                |
+| Setting               | Default     | Meaning                                                                                                                |
+| --------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `collab.relayUrl`     | empty       | Relay used by bare `/collab`; when empty, pass a relay inline or hosting is rejected                                   |
+| `collab.webUrl`       | empty       | Browser UI URL for `/collab` links; empty derives from the selected relay; explicit `http://` is localhost-only        |
+| `collab.displayName`  | OS username | Name shown to other participants                                                                                       |
+| `share.serverUrl`     | empty       | Share viewer/upload base used by `/share`; `/share` is rejected until this is configured (links are `<base>/<id>#<key>`) |
+| `share.redactSecrets` | `true`      | Run the secret obfuscator over `/share` snapshots before upload                                                        |
 
 ## Self-hosting the relay
 
@@ -124,7 +125,7 @@ The relay is a small content-blind Go service. It keeps no state beyond live con
 Hub topology — the host is authoritative, guests never peer:
 
 1. `welcome` + `snapshot-chunk` frames — initial state and transcript. The transcript is byte-bounded into chunks so each arrival resets the guest's progress timeout; oversized replicated entries are shrunk before transmission.
-2. `entry` frames — durable session entries, broadcast pre-blob-externalization so images stay inline (guests cannot resolve host blob refs). Guests append them with ids preserved to a replica session file under `~/.omp/collab/<roomId>.jsonl` and into the agent's message array, which is why `/dump` and context estimates work.
+2. `entry` frames — durable session entries, broadcast pre-blob-externalization so images stay inline (guests cannot resolve host blob refs). Guests append them with ids preserved to a replica session file under `~/.omp-zh/collab/<roomId>.jsonl` and into the agent's message array, which is why `/dump` and context estimates work.
 3. `event` frames — live agent events, fed straight into the guest's normal event controller; rendering is events-only to prevent double-render.
 4. `state` frames — debounced footer snapshots: streaming flag, the host's full model object and thinking level (applied to the guest's replica agent state, so model display and context-window math are native), host context numbers, and participants.
 5. `bus` frames — mirrored task-subagent lifecycle/progress EventBus traffic, republished on the guest's local bus so the subagent HUD and status-line count work natively.
