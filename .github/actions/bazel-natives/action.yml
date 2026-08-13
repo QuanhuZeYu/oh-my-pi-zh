@@ -45,6 +45,6 @@ runs:
         with:
            # Must mirror the restore path list in the bazel-cache action.
            path: |
-              ~/.cache/omp-bazel-disk
-              ~/.cache/omp-bazel-repo
+              ~/.cache/omp-zh-bazel-disk
+              ~/.cache/omp-zh-bazel-repo
            key: ${{ steps.cache.outputs.cache-key }}

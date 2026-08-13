@@ -14,13 +14,13 @@ import { Buffer } from "node:buffer";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { removeWithRetries, VERSION } from "@oh-my-pi/pi-utils";
+import { APP_NAME, removeWithRetries, VERSION } from "@oh-my-pi/pi-utils";
 import { SETTINGS_SCHEMA, Settings } from "../../src/config/settings";
 import {
 	type ChangelogEntry,
 	formatStartupChangelogSummary,
-	getNewEntries,
 	parseChangelog,
+	parseChangelogVersion,
 	RECENT_CHANGELOG_ENTRY_LIMIT,
 	readLastChangelogVersion,
 	renderChangelogEntries,
@@ -41,10 +41,16 @@ const hasPtyHarness =
 	(await Bun.file("/usr/bin/timeout").exists());
 const PTY_STARTUP_OUTPUT_CEILING = 512 * 1024;
 
-function release(major: number, minor: number, patch: number, body: string): ChangelogEntry {
-	const heading = `## [${major}.${minor}.${patch}] - 2026-07-11`;
+function release(
+	major: number,
+	minor: number,
+	patch: number,
+	body: string,
+	version = `${major}.${minor}.${patch}`,
+): ChangelogEntry {
+	const heading = `## [${version}] - 2026-07-11`;
 	const content = `${heading}\n\n${body.trimEnd()}`;
-	return { major, minor, patch, content };
+	return { version, major, minor, patch, content };
 }
 
 describe("startup changelog mode settings", () => {
@@ -62,7 +68,10 @@ describe("startup changelog mode settings", () => {
 				[false, "expanded"],
 			] as const) {
 				await Bun.write(configPath, `collapseChangelog: ${legacyValue}\n`);
-				const settings = await Settings.loadReadOnly({ cwd: agentDir, agentDir });
+				const settings = await Settings.loadReadOnly({
+					cwd: agentDir,
+					agentDir,
+				});
 				expect(settings.get("startup.changelogMode")).toBe(expectedMode);
 			}
 		});
@@ -123,6 +132,37 @@ describe("selectStartupChangelog", () => {
 		expect(selection.persistCurrentVersion).toBe(false);
 		expect(selection.truncated).toBe(false);
 		expect(selection.selectedEntries).toBe(0);
+	});
+
+	test("preserves and orders fork revision suffixes", () => {
+		const selection = selectStartupChangelog(
+			[
+				release(17, 2, 12, "### Fixed\n\n- Second fork revision.", "17.2.12-zh.2"),
+				release(17, 2, 12, "### Added\n\n- First fork revision.", "17.2.12-zh.1"),
+			],
+			"17.2.12-zh.1",
+			"17.2.12-zh.2",
+		);
+
+		expect(selection.latestVersion).toBe("17.2.12-zh.2");
+		expect(selection.markdown).toContain("## [17.2.12-zh.2]");
+		expect(selection.markdown).not.toContain("## [17.2.12-zh.1]");
+	});
+
+	test("treats the first fork revision as newer than its upstream baseline", () => {
+		const selection = selectStartupChangelog(
+			[
+				release(17, 2, 12, "### Added\n\n- Fork release.", "17.2.12-zh.1"),
+				release(17, 2, 12, "### Fixed\n\n- Upstream release.", "17.2.12"),
+			],
+			"17.2.12",
+			"17.2.12-zh.1",
+		);
+
+		expect(selection.persistCurrentVersion).toBe(true);
+		expect(selection.latestVersion).toBe("17.2.12-zh.1");
+		expect(selection.markdown).toContain("## [17.2.12-zh.1]");
+		expect(selection.markdown).not.toContain("## [17.2.12]");
 	});
 
 	test("selects at most the three newest unseen releases for an older marker", () => {
@@ -194,6 +234,11 @@ describe("selectStartupChangelog", () => {
 });
 
 describe("formatStartupChangelogSummary", () => {
+	test("uses the fork identity when no release details are available", () => {
+		const selection = selectStartupChangelog([], "1.0.0", "2.0.0");
+		expect(formatStartupChangelogSummary(selection)).toBe(`Updated ${APP_NAME}. Use /changelog for recent changes.`);
+	});
+
 	test("summarizes selected releases and points to omitted history", () => {
 		const selection = selectStartupChangelog(
 			[
@@ -229,17 +274,21 @@ describe("formatStartupChangelogSummary", () => {
 });
 
 describe("parseChangelog", () => {
-	test("reads current source release data and filters versions newer than the previous release", async () => {
+	test("reads the complete current fork version from source release data", async () => {
 		const entries = await parseChangelog(undefined);
 		const latest = entries[0];
 		const previous = entries[1];
 
-		expect(`${latest?.major}.${latest?.minor}.${latest?.patch}`).toBe(VERSION);
+		expect(latest?.version).toBe(VERSION);
 		expect(latest?.content).toContain(`## [${VERSION}]`);
 		expect(previous).toBeDefined();
+	});
 
-		const previousVersion = `${previous?.major}.${previous?.minor}.${previous?.patch}`;
-		expect(getNewEntries(entries, previousVersion)).toEqual([latest]);
+	test("parses strict upstream and fork marker versions without truncating the suffix", () => {
+		expect(parseChangelogVersion("17.2.12")?.version).toBe("17.2.12");
+		expect(parseChangelogVersion("17.2.12-zh.1")?.version).toBe("17.2.12-zh.1");
+		expect(parseChangelogVersion("17.2.12-zh.0")).toBeUndefined();
+		expect(parseChangelogVersion("17.2.12-rc.1")).toBeUndefined();
 	});
 });
 
@@ -296,6 +345,21 @@ describe("last changelog marker", () => {
 
 			expect(downgradeDisplay).toBeUndefined();
 			expect(await readLastChangelogVersion(agentDir)).toBe("3.0.0");
+		});
+	});
+
+	test("hidden mode advances an upstream marker to the first fork revision", async () => {
+		await withTempAgentDir(async agentDir => {
+			await writeLastChangelogVersion("17.2.12", agentDir);
+
+			const display = await resolveStartupChangelogForDisplay({
+				mode: "hidden",
+				currentVersion: "17.2.12-zh.1",
+				agentDir,
+			});
+
+			expect(display).toBeUndefined();
+			expect(await readLastChangelogVersion(agentDir)).toBe("17.2.12-zh.1");
 		});
 	});
 });

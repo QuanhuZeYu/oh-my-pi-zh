@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { validateExplicitVersion } from "./release";
+import { bumpVersion, resolveRequestedVersion, validateExplicitVersion } from "./release";
 
 describe("validateExplicitVersion", () => {
 	test("rejects malformed versions", () => {
@@ -21,9 +21,7 @@ describe("validateExplicitVersion", () => {
 		expect(validateExplicitVersion("18.0.00")).toBe(null);
 	});
 
-	test("rejects prerelease suffixes (not supported by this release path)", () => {
-		// Prereleases would be published as npm `latest` because the downstream
-		// publish runs `npm publish` with no `--tag`.
+	test("rejects non-fork prerelease suffixes", () => {
 		expect(validateExplicitVersion("17.2.8-rc.1")).toBe(null);
 		expect(validateExplicitVersion("v17.2.8-beta")).toBe(null);
 		expect(validateExplicitVersion("1.0.0-alpha")).toBe(null);
@@ -32,14 +30,37 @@ describe("validateExplicitVersion", () => {
 		expect(validateExplicitVersion("1.0.0-x.7.z.92")).toBe(null);
 	});
 
-	test("accepts bare three-segment numeric versions and returns them unchanged", () => {
-		expect(validateExplicitVersion("17.2.8")).toBe("17.2.8");
-		expect(validateExplicitVersion("0.0.0")).toBe("0.0.0");
-		expect(validateExplicitVersion("1.0.0")).toBe("1.0.0");
+	test("rejects upstream-style versions without a fork revision", () => {
+		expect(validateExplicitVersion("17.2.8")).toBe(null);
+		expect(validateExplicitVersion("0.0.0")).toBe(null);
+		expect(validateExplicitVersion("1.0.0")).toBe(null);
 	});
 
-	test("accepts leading v prefix and normalizes to the bare version", () => {
-		expect(validateExplicitVersion("v17.2.8")).toBe("17.2.8");
-		expect(validateExplicitVersion("V17.2.8")).toBe(null);
+	test("accepts fork versions and normalizes a leading v", () => {
+		expect(validateExplicitVersion("17.2.12-zh.1")).toBe("17.2.12-zh.1");
+		expect(validateExplicitVersion("v17.2.12-zh.2")).toBe("17.2.12-zh.2");
+		expect(validateExplicitVersion("V17.2.12-zh.1")).toBe(null);
+		expect(validateExplicitVersion("17.2.12-zh.0")).toBe(null);
+	});
+});
+
+describe("bumpVersion", () => {
+	test("bumps from the current fork manifest baseline", () => {
+		expect(bumpVersion("v17.2.12-zh.1", "patch")).toBe("17.2.13-zh.1");
+		expect(bumpVersion("17.2.12-zh.1", "minor")).toBe("17.3.0-zh.1");
+		expect(bumpVersion("17.2.12-zh.1", "major")).toBe("18.0.0-zh.1");
+	});
+
+	test("uses the manifest only as the first keyword bump base", () => {
+		expect(resolveRequestedVersion("patch", null, "17.2.12-zh.1")).toEqual({
+			version: "17.2.13-zh.1",
+			comparisonTag: "v0.0.0-zh.0",
+			bumpBase: "v17.2.12-zh.1",
+		});
+		expect(resolveRequestedVersion("17.2.12-zh.1", null, "17.2.12-zh.1")).toEqual({
+			version: "17.2.12-zh.1",
+			comparisonTag: "v0.0.0-zh.0",
+			bumpBase: null,
+		});
 	});
 });

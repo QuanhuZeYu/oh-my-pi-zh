@@ -16,21 +16,19 @@ const changelogGlob = new Glob("packages/*/CHANGELOG.md");
 const packageJsonGlob = new Glob("packages/*/package.json");
 const cargoTomlGlob = new Glob("crates/*/Cargo.toml");
 /**
- * Strict explicit-version guard: three numeric dot-segments with an optional
- * leading `v` and NO prerelease suffix. Prereleases are rejected because the
- * downstream publish (`scripts/ci-release-publish.ts`) runs `npm publish` with
- * no `--tag`, which would promote a prerelease to the npm `latest` dist-tag —
- * hitting every unqualified install and the `/latest` endpoint `omp update`
- * reads. Bump keywords (major/minor/patch) are handled separately and must not
- * be routed through this check.
+ * Strict fork-version guard: three numeric dot-segments followed by `-zh.N`,
+ * with an optional leading `v`. The suffix keeps fork releases distinct from
+ * upstream tags already present in this repository. Bump keywords
+ * (major/minor/patch) are handled separately and must not be routed through
+ * this check.
  *
  * Returns the normalized bare version (leading `v` stripped) when accepted, or
  * `null` when rejected. Callers must use the returned value for all writes so
  * no downstream manifest (package.json, Cargo.toml, tag) ever sees a `v`
- * prefix — Cargo rejects `version = "v17.2.8"`.
+ * prefix — Cargo rejects `version = "v17.2.12-zh.1"`.
  */
 export function validateExplicitVersion(version: string): string | null {
-	const match = /^v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(version);
+	const match = /^v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-zh\.(?:[1-9]\d*))$/.exec(version);
 	return match ? match[1] : null;
 }
 
@@ -48,8 +46,12 @@ async function watchCI(): Promise<boolean> {
 
 	while (true) {
 		const runsOutput = await $`gh run list --commit ${commitSha} --json databaseId,status,conclusion,name`.text();
-		const runs: Array<{ databaseId: number; status: string; conclusion: string | null; name: string }> =
-			JSON.parse(runsOutput);
+		const runs: Array<{
+			databaseId: number;
+			status: string;
+			conclusion: string | null;
+			name: string;
+		}> = JSON.parse(runsOutput);
 
 		if (runs.length === 0) {
 			console.log("  Waiting for CI to start...");
@@ -58,14 +60,24 @@ async function watchCI(): Promise<boolean> {
 		}
 
 		// Check job-level status for in-progress runs (fail fast on first job failure)
-		const failedJobs: Array<{ workflow: string; job: string; jobId: number; conclusion: string }> = [];
+		const failedJobs: Array<{
+			workflow: string;
+			job: string;
+			jobId: number;
+			conclusion: string;
+		}> = [];
 		const inProgressRuns = runs.filter(r => r.status === "in_progress" || r.status === "queued");
 
 		for (const run of inProgressRuns) {
 			const jobsOutput = await $`gh run view ${run.databaseId} --json jobs`.quiet().nothrow().text();
 			try {
 				const { jobs } = JSON.parse(jobsOutput) as {
-					jobs: Array<{ name: string; databaseId: number; status: string; conclusion: string | null }>;
+					jobs: Array<{
+						name: string;
+						databaseId: number;
+						status: string;
+						conclusion: string | null;
+					}>;
 				};
 				for (const job of jobs) {
 					if (job.status === "completed" && job.conclusion !== "success" && job.conclusion !== "skipped") {
@@ -112,7 +124,12 @@ async function watchCI(): Promise<boolean> {
 				const jobsOutput = await $`gh run view ${r.databaseId} --json jobs`.quiet().nothrow().text();
 				try {
 					const { jobs } = JSON.parse(jobsOutput) as {
-						jobs: Array<{ name: string; databaseId: number; status: string; conclusion: string | null }>;
+						jobs: Array<{
+							name: string;
+							databaseId: number;
+							status: string;
+							conclusion: string | null;
+						}>;
 					};
 					for (const job of jobs) {
 						if (job.conclusion !== "success" && job.conclusion !== "skipped") {
@@ -149,7 +166,7 @@ function hasUnreleasedContent(content: string): boolean {
 
 function removeEmptyVersionEntries(content: string): string {
 	// Remove version entries that have no content (just whitespace until next ## [ or EOF)
-	return content.replace(/## \[\d+\.\d+\.\d+\] - \d{4}-\d{2}-\d{2}\s*\n(?=## \[|\s*$)/g, "");
+	return content.replace(/## \[\d+\.\d+\.\d+(?:-zh\.[1-9]\d*)?\] - \d{4}-\d{2}-\d{2}\s*\n(?=## \[|\s*$)/g, "");
 }
 
 async function updateChangelogsForRelease(version: string): Promise<void> {
@@ -193,16 +210,30 @@ function parseVersion(v: string): [number, number, number] {
 	return [parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3], 10)];
 }
 
-function bumpVersion(current: string, bump: "major" | "minor" | "patch"): string {
+export function bumpVersion(current: string, bump: "major" | "minor" | "patch"): string {
 	const [major, minor, patch] = parseVersion(current);
 	switch (bump) {
 		case "major":
-			return `${major + 1}.0.0`;
+			return `${major + 1}.0.0-zh.1`;
 		case "minor":
-			return `${major}.${minor + 1}.0`;
+			return `${major}.${minor + 1}.0-zh.1`;
 		case "patch":
-			return `${major}.${minor}.${patch + 1}`;
+			return `${major}.${minor}.${patch + 1}-zh.1`;
 	}
+}
+
+export function resolveRequestedVersion(
+	request: string,
+	latestForkTag: string | null,
+	manifestVersion: string | null,
+): { version: string; comparisonTag: string; bumpBase: string | null } {
+	const comparisonTag = latestForkTag ?? "v0.0.0-zh.0";
+	if (request === "major" || request === "minor" || request === "patch") {
+		const bumpBase = latestForkTag ?? (manifestVersion ? `v${manifestVersion}` : null);
+		if (!bumpBase) return { version: request, comparisonTag, bumpBase: null };
+		return { version: bumpVersion(bumpBase, request), comparisonTag, bumpBase };
+	}
+	return { version: request, comparisonTag, bumpBase: null };
 }
 
 async function cmdRelease(versionOrBump: string): Promise<void> {
@@ -211,12 +242,13 @@ async function cmdRelease(versionOrBump: string): Promise<void> {
 	// never throws, so without this guard garbage like "999.bad" would be
 	// accepted and written into every package.json / Cargo.toml / tag. The
 	// validator also normalizes a leading `v` to the bare version so every
-	// downstream write (manifests, Cargo.toml, tag) uses `17.2.8`, not `v17.2.8`.
+	// downstream write (manifests, Cargo.toml, tag) uses `17.2.12-zh.1`, not
+	// `v17.2.12-zh.1`.
 	if (versionOrBump !== "major" && versionOrBump !== "minor" && versionOrBump !== "patch") {
 		const normalized = validateExplicitVersion(versionOrBump);
 		if (normalized === null) {
 			console.error(
-				`Error: Invalid version "${versionOrBump}". Expected a semver like 17.2.8 or v17.2.8 (prereleases such as 17.2.8-rc.1 are not supported by this release path), or a bump keyword (major/minor/patch).`,
+				`Error: Invalid version "${versionOrBump}". Expected a fork version like 17.2.12-zh.1 or v17.2.12-zh.1, or a bump keyword (major/minor/patch).`,
 			);
 			process.exit(1);
 		}
@@ -241,18 +273,34 @@ async function cmdRelease(versionOrBump: string): Promise<void> {
 	}
 	console.log("  Working directory clean");
 
-	const latestTag = (await git(["describe", "--tags", "--abbrev=0", "--match", "v*"]).text()).trim();
-	let version = versionOrBump;
-	if (version === "major" || version === "minor" || version === "patch") {
-		version = bumpVersion(latestTag, version);
-		console.log(`Bumping ${versionOrBump} version from ${latestTag} -> ${version}`);
-	}
-
-	if (compareVersions(version, latestTag) <= 0) {
-		console.error(`Error: Version ${version} must be greater than latest tag ${latestTag}`);
+	const forkTags = (await git(["tag", "--list", "v*-zh.*"]).text())
+		.split("\n")
+		.map(tag => tag.trim())
+		.filter(Boolean);
+	const currentManifest = (await Bun.file("packages/coding-agent/package.json").json()) as { version?: unknown };
+	const manifestVersion =
+		typeof currentManifest.version === "string" ? validateExplicitVersion(currentManifest.version) : null;
+	const latestForkTag = forkTags.length
+		? forkTags.reduce((latest, tag) => (compareVersions(tag, latest) > 0 ? tag : latest))
+		: null;
+	const resolved = resolveRequestedVersion(versionOrBump, latestForkTag, manifestVersion);
+	if ((versionOrBump === "major" || versionOrBump === "minor" || versionOrBump === "patch") && !resolved.bumpBase) {
+		console.error("Error: No fork release tag or valid package manifest version found.");
 		process.exit(1);
 	}
-	console.log(`  Version ${version} > ${latestTag}\n`);
+	const version = resolved.version;
+	if (version === "major" || version === "minor" || version === "patch") {
+		throw new Error("Unresolved release bump request");
+	}
+	if (resolved.bumpBase) {
+		console.log(`Bumping ${versionOrBump} version from ${resolved.bumpBase} -> ${version}`);
+	}
+
+	if (compareVersions(version, resolved.comparisonTag) <= 0) {
+		console.error(`Error: Version ${version} must be greater than latest tag ${resolved.comparisonTag}`);
+		process.exit(1);
+	}
+	console.log(`  Version ${version} > ${resolved.comparisonTag}\n`);
 
 	// 2. Update package versions
 	console.log(`Updating package versions to ${version}…`);

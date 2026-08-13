@@ -2,6 +2,9 @@
 /**
  * Configure npm trusted publishers (OIDC) for every package this repo ships.
  *
+ * Fork safety: the CLI entrypoint is disabled until fork-owned npm package
+ * coordinates exist. Importing this module for its pure helpers remains safe.
+ *
  * Trusted publishing lets the `release_npm` CI job publish with provenance and
  * no long-lived token, but each package must be linked to this repo's workflow
  * once — see https://docs.npmjs.com/trusted-publishers. The npm website makes
@@ -42,7 +45,7 @@ import { packages } from "./ci-release-publish.ts";
 const repoRoot = path.join(import.meta.dir, "..");
 const MIN_NPM = "11.16.0";
 const DEFAULT_WORKFLOW = "ci.yml";
-const FALLBACK_REPO = "can1357/oh-my-pi";
+const FALLBACK_REPO = "QuanhuZeYu/oh-my-pi-zh";
 const PLACEHOLDER_VERSION = "0.0.0";
 
 interface NativeLeafTarget {
@@ -139,7 +142,7 @@ function printUsageAndExit(code = 0): never {
 }
 
 /** Parse `owner/repo` out of a package.json `repository` field. */
-function parseRepo(repository: { url?: string } | string | undefined): string | null {
+export function parseRepo(repository: { url?: string } | string | undefined): string | null {
 	const url = typeof repository === "string" ? repository : repository?.url;
 	if (!url) return null;
 	const match = url.match(/github\.com[/:]([^/]+)\/(.+?)(?:\.git)?$/);
@@ -202,7 +205,7 @@ async function trustListJson(name: string): Promise<{ ok: boolean; hasConfig: bo
 	return { ok: code === 0, hasConfig: code === 0 && stdout.length > 0, ids: extractIds(stdout) };
 }
 
-function extractIds(jsonish: string): string[] {
+export function extractIds(jsonish: string): string[] {
 	if (!jsonish) return [];
 	const ids: string[] = [];
 	try {
@@ -303,6 +306,7 @@ function shouldThrottle(first: boolean): boolean {
 
 type Outcome = "configured" | "already" | "replaced" | "missing" | "failed";
 
+// biome-ignore lint/correctness/noUnusedVariables: CLI entrypoint disabled until omp-zh has fork-owned npm package coordinates
 async function main(): Promise<void> {
 	const opts = parseArgs(process.argv.slice(2));
 
@@ -460,4 +464,6 @@ function printSummary(outcomes: ReadonlyMap<string, Outcome>, bootstrapped: numb
 	if (counts.failed) console.log(`  failed:       ${counts.failed}`);
 }
 
-await main();
+if (import.meta.main) {
+	throw new Error("npm publishing is disabled until omp-zh has fork-owned package coordinates.");
+}

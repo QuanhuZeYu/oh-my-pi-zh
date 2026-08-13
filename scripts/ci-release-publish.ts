@@ -94,6 +94,7 @@ function nativeLeafTagFromArgs(argv: readonly string[]): string | null {
 	return null;
 }
 
+// biome-ignore lint/correctness/noUnusedVariables: publishing disabled until omp-zh has fork-owned npm package coordinates
 const nativeLeafTag = nativeLeafTagFromArgs(process.argv.slice(2));
 export const packages: PublishPackage[] = [
 	{ dir: "packages/utils", kind: "typescript" },
@@ -114,7 +115,7 @@ export const packages: PublishPackage[] = [
 		extraTypeConfigs: ["tsconfig.publish.client.json"],
 	},
 	{ dir: "packages/agent", kind: "typescript" },
-	{ dir: "packages/coding-agent", kind: "typescript", publishBin: { omp: "dist/cli.js" } },
+	{ dir: "packages/coding-agent", kind: "typescript", publishBin: { "omp-zh": "dist/cli.js" } },
 ];
 
 function rewriteSrcToTypes(value: string): string {
@@ -347,6 +348,7 @@ async function publishGeneratedLeafPackage(leaf: GeneratedLeafPackage): Promise<
 	await packAndPublish(leaf.dir, leaf.manifest.name);
 }
 
+// biome-ignore lint/correctness/noUnusedVariables: publishing disabled until omp-zh has fork-owned npm package coordinates
 async function publishNativeLeafPackage(tag: string): Promise<void> {
 	const pkg = packages.find(candidate => candidate.kind === "native");
 	if (!pkg) throw new Error("No native package configured");
@@ -377,6 +379,7 @@ async function publishNativePackage(pkg: PublishPackage): Promise<void> {
 	await packAndPublish(pkgDir, name);
 }
 
+// biome-ignore lint/correctness/noUnusedVariables: publishing disabled until omp-zh has fork-owned npm package coordinates
 async function publishPackage(pkg: PublishPackage): Promise<void> {
 	if (pkg.kind === "native") {
 		await publishNativePackage(pkg);
@@ -393,11 +396,5 @@ async function publishPackage(pkg: PublishPackage): Promise<void> {
 }
 
 if (import.meta.main) {
-	if (nativeLeafTag) {
-		await publishNativeLeafPackage(nativeLeafTag);
-	} else {
-		for (const pkg of packages) {
-			await publishPackage(pkg);
-		}
-	}
+	throw new Error("npm publishing is disabled until omp-zh has fork-owned package coordinates.");
 }

@@ -1,9 +1,10 @@
 import * as path from "node:path";
-import { getLastChangelogVersionPath, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { APP_NAME, getLastChangelogVersionPath, isEnoent, logger } from "@oh-my-pi/pi-utils";
 import bundledChangelogPath from "../../CHANGELOG.md" with { type: "file" };
 import type { SettingValue } from "../config/settings";
 
 export interface ChangelogEntry {
+	version: string;
 	major: number;
 	minor: number;
 	patch: number;
@@ -93,7 +94,7 @@ function categoryLabel(category: string, count: number): string {
 export function formatStartupChangelogSummary(selection: StartupChangelogSelection): string {
 	const latestVersion = selection.latestVersion;
 	if (!latestVersion || selection.selectedEntries === 0) {
-		return "Updated omp. Use /changelog for recent changes.";
+		return `Updated ${APP_NAME}. Use /changelog for recent changes.`;
 	}
 
 	const releaseCount = selection.selectedEntries;
@@ -159,7 +160,7 @@ function parseChangelogContent(content: string): ChangelogEntry[] {
 	const entries: ChangelogEntry[] = [];
 
 	let currentLines: string[] = [];
-	let currentVersion: { major: number; minor: number; patch: number } | null = null;
+	let currentVersion: Pick<ChangelogEntry, "version" | "major" | "minor" | "patch"> | null = null;
 
 	for (const line of lines) {
 		if (line.startsWith("## ")) {
@@ -170,12 +171,13 @@ function parseChangelogContent(content: string): ChangelogEntry[] {
 				});
 			}
 
-			const versionMatch = line.match(/##\s+\[?(\d+)\.(\d+)\.(\d+)\]?/);
+			const versionMatch = line.match(/^##\s+\[?((\d+)\.(\d+)\.(\d+)(?:-zh\.[1-9]\d*)?)\]?/);
 			if (versionMatch) {
 				currentVersion = {
-					major: Number.parseInt(versionMatch[1], 10),
-					minor: Number.parseInt(versionMatch[2], 10),
-					patch: Number.parseInt(versionMatch[3], 10),
+					version: versionMatch[1],
+					major: Number.parseInt(versionMatch[2], 10),
+					minor: Number.parseInt(versionMatch[3], 10),
+					patch: Number.parseInt(versionMatch[4], 10),
 				};
 				currentLines = [line];
 			} else {
@@ -198,28 +200,32 @@ function parseChangelogContent(content: string): ChangelogEntry[] {
 }
 
 /**
- * Compare changelog entries by their parsed version parts.
+ * Compare changelog entries by their complete release versions.
  * Returns: -1 if v1 < v2, 0 if v1 === v2, 1 if v1 > v2
  */
 function compareChangelogEntries(v1: ChangelogEntry, v2: ChangelogEntry): number {
-	if (v1.major !== v2.major) return v1.major - v2.major;
-	if (v1.minor !== v2.minor) return v1.minor - v2.minor;
-	return v1.patch - v2.patch;
+	if (v1.major !== v2.major) return v1.major < v2.major ? -1 : 1;
+	if (v1.minor !== v2.minor) return v1.minor < v2.minor ? -1 : 1;
+	if (v1.patch !== v2.patch) return v1.patch < v2.patch ? -1 : 1;
+	const revision1 = Number.parseInt(v1.version.match(/-zh\.([1-9]\d*)$/)?.[1] ?? "0", 10);
+	const revision2 = Number.parseInt(v2.version.match(/-zh\.([1-9]\d*)$/)?.[1] ?? "0", 10);
+	return revision1 === revision2 ? 0 : revision1 < revision2 ? -1 : 1;
 }
 
 /**
  * Parse an omp changelog marker version into comparable parts.
  */
 export function parseChangelogVersion(version: string | undefined): ChangelogEntry | undefined {
-	const match = version?.match(/^(\d+)\.(\d+)\.(\d+)$/);
+	const match = version?.match(/^((\d+)\.(\d+)\.(\d+)(?:-zh\.[1-9]\d*)?)$/);
 	if (!match) {
 		return undefined;
 	}
 
 	return {
-		major: Number.parseInt(match[1], 10),
-		minor: Number.parseInt(match[2], 10),
-		patch: Number.parseInt(match[3], 10),
+		version: match[1],
+		major: Number.parseInt(match[2], 10),
+		minor: Number.parseInt(match[3], 10),
+		patch: Number.parseInt(match[4], 10),
 		content: "",
 	};
 }
@@ -241,7 +247,11 @@ export function getNewEntries(entries: ChangelogEntry[], lastVersion: string): C
  */
 export function renderChangelogEntries(
 	entries: ChangelogEntry[],
-	options: { maxBytes?: number; truncationHint?: string; oldestFirst?: boolean } = {},
+	options: {
+		maxBytes?: number;
+		truncationHint?: string;
+		oldestFirst?: boolean;
+	} = {},
 ): RenderedChangelog {
 	const orderedEntries = options.oldestFirst === false ? entries : [...entries].reverse();
 	const markdown = orderedEntries.map(entry => entry.content).join("\n\n");
@@ -300,7 +310,7 @@ export function selectStartupChangelog(
 		truncated: rendered.truncated,
 		selectedEntries: newEntries.length,
 		totalUnseenEntries: allNewEntries.length,
-		latestVersion: latestEntry ? `${latestEntry.major}.${latestEntry.minor}.${latestEntry.patch}` : undefined,
+		latestVersion: latestEntry?.version,
 		...summary,
 	};
 }
@@ -357,7 +367,9 @@ export async function readLastChangelogVersion(agentDir?: string): Promise<strin
 		return value || undefined;
 	} catch (error) {
 		if (!isEnoent(error)) {
-			logger.warn("Failed to read last-changelog-version marker", { error: String(error) });
+			logger.warn("Failed to read last-changelog-version marker", {
+				error: String(error),
+			});
 		}
 		return undefined;
 	}
@@ -368,6 +380,8 @@ export async function writeLastChangelogVersion(version: string, agentDir?: stri
 	try {
 		await Bun.write(getLastChangelogVersionPath(agentDir), version);
 	} catch (error) {
-		logger.warn("Failed to persist last-changelog-version marker", { error: String(error) });
+		logger.warn("Failed to persist last-changelog-version marker", {
+			error: String(error),
+		});
 	}
 }

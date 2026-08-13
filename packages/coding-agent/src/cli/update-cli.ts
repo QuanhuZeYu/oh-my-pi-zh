@@ -1,8 +1,7 @@
 /**
  * Update CLI command handler.
  *
- * Handles `omp update` to check for and install updates.
- * Uses the installer that owns the active omp executable when it can be detected.
+ * Handles `omp-zh update` against fork-owned GitHub releases.
  */
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -16,25 +15,31 @@ import { $ } from "bun";
 import { theme } from "../modes/theme/theme";
 import { isTimeoutError, withTimeoutSignal } from "../utils/fetch-timeout";
 
-const REPO = "can1357/oh-my-pi";
+const REPO = "QuanhuZeYu/oh-my-pi-zh";
 const PACKAGE = "@oh-my-pi/pi-coding-agent";
-const HOMEBREW_FORMULA = "can1357/tap/omp";
-const MISE_TOOL = "github:can1357/oh-my-pi";
+const HOMEBREW_FORMULA = "omp-zh";
+const MISE_TOOL = "github:QuanhuZeYu/oh-my-pi-zh";
 /**
- * Official npm registry origin.
- *
- * Pinned across both the version check and the bun install step so the two
- * agree on which catalog they are talking to. A user's bun may be pointed at
- * an unofficial mirror (corporate proxy, Taobao, etc.) that lags the upstream
- * registry by minutes-to-hours, in which case `getLatestRelease` would resolve
- * a version the mirror has not yet replicated and the install would fail with
- * `No version matching "X" found for specifier "<pkg>" (but package exists)`.
- * See #1686.
+ * Official npm registry origin used by package-manager installation helpers.
+ * Pinning avoids stale user-configured mirrors when an explicit version is
+ * installed. Release discovery itself uses the fork's GitHub repository.
  */
 const NPM_REGISTRY = "https://registry.npmjs.org/";
 const GITHUB_API = "https://api.github.com";
+const FORK_VERSION_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-zh\.(?:[1-9]\d*)$/;
 const RELEASE_METADATA_TIMEOUT_MS = 30_000;
 const BINARY_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
+
+function githubApiHeaders(
+	githubToken: string | undefined = $env.GITHUB_TOKEN || $env.GH_TOKEN,
+): Record<string, string> {
+	const headers: Record<string, string> = {
+		Accept: "application/vnd.github+json",
+		"X-GitHub-Api-Version": "2022-11-28",
+	};
+	if (githubToken) headers.Authorization = `Bearer ${githubToken}`;
+	return headers;
+}
 
 /**
  * Core native addon package. Bumped in lock-step with {@link PACKAGE} so the
@@ -63,7 +68,7 @@ function currentNativeTag(): string {
 	return `${process.platform}-${process.arch}`;
 }
 
-interface ReleaseInfo {
+export interface ReleaseInfo {
 	tag: string;
 	version: string;
 }
@@ -140,11 +145,7 @@ async function getReleaseBinaryAsset(
 	githubToken: string | undefined = $env.GITHUB_TOKEN || $env.GH_TOKEN,
 ): Promise<ReleaseBinaryAsset> {
 	const tag = `v${expectedVersion}`;
-	const headers: Record<string, string> = {
-		Accept: "application/vnd.github+json",
-		"X-GitHub-Api-Version": "2022-11-28",
-	};
-	if (githubToken) headers.Authorization = `Bearer ${githubToken}`;
+	const headers = githubApiHeaders(githubToken);
 
 	let response: Response;
 	try {
@@ -154,7 +155,9 @@ async function getReleaseBinaryAsset(
 		});
 	} catch (err) {
 		if (isTimeoutError(err)) {
-			throw new Error("Timed out fetching GitHub release metadata after 30s", { cause: err });
+			throw new Error("Timed out fetching GitHub release metadata after 30s", {
+				cause: err,
+			});
 		}
 		throw err;
 	}
@@ -193,7 +196,9 @@ export async function downloadVerifiedBinary(options: VerifiedBinaryDownloadOpti
 		});
 	} catch (err) {
 		if (isTimeoutError(err)) {
-			throw new Error("Timed out downloading release binary after 15 minutes", { cause: err });
+			throw new Error("Timed out downloading release binary after 15 minutes", {
+				cause: err,
+			});
 		}
 		throw err;
 	}
@@ -232,7 +237,9 @@ export async function downloadVerifiedBinary(options: VerifiedBinaryDownloadOpti
 	} catch (err) {
 		await unlinkIfExists(options.targetPath);
 		if (isTimeoutError(err)) {
-			throw new Error("Timed out downloading release binary after 15 minutes", { cause: err });
+			throw new Error("Timed out downloading release binary after 15 minutes", {
+				cause: err,
+			});
 		}
 		throw err;
 	}
@@ -389,6 +396,8 @@ interface UpdateMethodResolutionOptions {
 	 * target directory.
 	 */
 	ompIsRegularFile?: boolean;
+	/** Platform override used by cross-platform unit tests. */
+	platform?: NodeJS.Platform;
 }
 
 type UpdateTarget =
@@ -404,6 +413,7 @@ function resolveUpdateMethod(
 	options: UpdateMethodResolutionOptions = {},
 ): UpdateMethod {
 	const { homebrewPrefix, miseBinDirs = [], miseDataDir, npmBinDir, ompIsRegularFile = false } = options;
+	const platform = options.platform ?? process.platform;
 	const launcherExtension = path.extname(ompPath).toLowerCase();
 	const isWindowsScriptLauncher =
 		launcherExtension === ".cmd" || launcherExtension === ".ps1" || launcherExtension === ".bat";
@@ -419,7 +429,7 @@ function resolveUpdateMethod(
 	// Windows is excluded: there package managers write regular-file shims
 	// (bun's .exe launcher, npm's .cmd/.ps1), so a regular file is NOT evidence
 	// of a standalone install and the override would hijack managed installs.
-	const isStandaloneRegularFile = ompIsRegularFile && process.platform !== "win32";
+	const isStandaloneRegularFile = ompIsRegularFile && platform !== "win32";
 	if (bunBinDir && isPathInDirectory(ompPath, bunBinDir) && !isStandaloneRegularFile) return "bun";
 	if ((npmBinDir && isPathInDirectory(ompPath, npmBinDir) && !isStandaloneRegularFile) || isWindowsScriptLauncher)
 		return "npm";
@@ -469,28 +479,48 @@ async function resolveUpdateTarget(): Promise<UpdateTarget> {
 }
 
 /**
- * Get the latest release info from the npm registry.
- * Uses npm instead of GitHub API to avoid unauthenticated rate limiting.
+ * Get the latest stable release from the fork-owned GitHub repository.
  */
-async function getLatestRelease(): Promise<ReleaseInfo> {
+export async function getLatestRelease(
+	fetchImpl: Fetch = fetch,
+	githubToken: string | undefined = $env.GITHUB_TOKEN || $env.GH_TOKEN,
+): Promise<ReleaseInfo> {
 	let response: Response;
 	try {
-		response = await fetch(`${NPM_REGISTRY}${PACKAGE}/latest`, {
+		response = await fetchImpl(`${GITHUB_API}/repos/${REPO}/releases/latest`, {
+			headers: githubApiHeaders(githubToken),
 			signal: withTimeoutSignal(RELEASE_METADATA_TIMEOUT_MS),
 		});
 	} catch (err) {
 		if (isTimeoutError(err)) {
-			throw new Error("Timed out fetching release info after 30s", { cause: err });
+			throw new Error("Timed out fetching release info after 30s", {
+				cause: err,
+			});
 		}
 		throw err;
+	}
+	if ((response.status === 403 && !githubToken) || response.status === 429) {
+		throw new Error(
+			"GitHub API rate limit exceeded while fetching release info; retry later or set GITHUB_TOKEN or GH_TOKEN",
+		);
 	}
 	if (!response.ok) {
 		throw new Error(`Failed to fetch release info: ${response.statusText}`);
 	}
 
-	const data = (await response.json()) as { version: string };
-	const version = data.version;
-	const tag = `v${version}`;
+	const data = (await response.json()) as {
+		draft?: unknown;
+		prerelease?: unknown;
+		tag_name?: unknown;
+	};
+	if (data.draft !== false || data.prerelease !== false || typeof data.tag_name !== "string") {
+		throw new Error("GitHub latest release metadata is invalid");
+	}
+	const tag = data.tag_name;
+	if (!tag.startsWith("v") || !FORK_VERSION_RE.test(tag.slice(1))) {
+		throw new Error(`GitHub latest release has unsupported tag: ${tag}`);
+	}
+	const version = tag.slice(1);
 
 	return {
 		tag,
@@ -722,7 +752,10 @@ interface MuslDetectionOptions {
 
 function detectLddOutput(): string | undefined {
 	try {
-		const result = Bun.spawnSync(["ldd", "--version"], { stdout: "pipe", stderr: "pipe" });
+		const result = Bun.spawnSync(["ldd", "--version"], {
+			stdout: "pipe",
+			stderr: "pipe",
+		});
 		return `${result.stdout.toString("utf-8")}\n${result.stderr.toString("utf-8")}`;
 	} catch {
 		return undefined;
@@ -790,6 +823,12 @@ function resolveOmpPath(): string | undefined {
 /**
  * Run the resolved omp binary and check if it reports the expected version.
  */
+export function parseReportedVersion(output: string): string | undefined {
+	const [bin, version, extra] = output.trim().split("/");
+	if (!bin || extra !== undefined || !version || !FORK_VERSION_RE.test(version)) return undefined;
+	return version;
+}
+
 async function verifyInstalledVersion(expectedVersion: string): Promise<InstalledVersionVerification> {
 	const ompPath = resolveOmpPath();
 	if (!ompPath) return { ok: false };
@@ -797,9 +836,8 @@ async function verifyInstalledVersion(expectedVersion: string): Promise<Installe
 		const result = await $`${ompPath} --version`.quiet().nothrow();
 		if (result.exitCode !== 0) return { ok: false, path: ompPath };
 		const output = result.text().trim();
-		// Output format: "omp/X.Y.Z"
-		const match = output.match(/\/(\d+\.\d+\.\d+)/);
-		const actual = match?.[1];
+		// Output format: "omp-zh/X.Y.Z-zh.N"
+		const actual = parseReportedVersion(output);
 		return { ok: actual === expectedVersion, actual, path: ompPath };
 	} catch {
 		return { ok: false, path: ompPath };
@@ -827,7 +865,11 @@ async function printVerification(expectedVersion: string): Promise<void> {
 		return;
 	}
 	console.log(chalk.yellow(`\nWarning: ${formatVerificationFailure(result, expectedVersion)}`));
-	console.log(chalk.yellow(`You may need to reinstall: curl -fsSL https://omp.sh/install | sh`));
+	console.log(
+		chalk.yellow(
+			"You may need to reinstall: curl -fsSL https://raw.githubusercontent.com/QuanhuZeYu/oh-my-pi-zh/main/scripts/install.sh | sh",
+		),
+	);
 }
 
 async function unlinkIfExists(filePath: string): Promise<void> {
@@ -934,18 +976,12 @@ function buildVersionedPackageInstallArgs(expectedVersion: string, nativeTag: st
 /**
  * Build the bun argv used to globally install a specific omp version.
  *
- * The version is selected by hitting {@link NPM_REGISTRY} directly in
- * {@link getLatestRelease}, so the install MUST observe the same catalog:
- *
  * - `--registry=${NPM_REGISTRY}` pins the install to the official registry
  *   regardless of the user's bunfig/`.npmrc`. A mirror (corporate proxy,
- *   Taobao, …) that hasn't yet replicated the release would otherwise reject
- *   a version the upstream registry already advertises.
+ *   Taobao, …) that hasn't yet replicated the requested release would
+ *   otherwise reject it.
  * - `--no-cache` tells bun to ignore its on-disk manifest snapshot so it
  *   re-fetches metadata from that registry on every invocation.
- *
- * Together these two flags make `omp update` produce exactly the registry
- * lookup the version check just performed. See #1686.
  *
  * Also pins {@link NATIVES_PACKAGE} and the platform-specific
  * `@oh-my-pi/pi-natives-<tag>` leaf to `expectedVersion`. `bun install -g`
@@ -997,6 +1033,7 @@ export function buildMiseForceInstallArgs(expectedVersion: string): string[] {
 /**
  * Update via package manager.
  */
+// biome-ignore lint/correctness/noUnusedVariables: disabled until omp-zh has fork-owned npm package coordinates
 async function updateViaBun(expectedVersion: string): Promise<void> {
 	console.log(chalk.dim("Updating via bun..."));
 	const args = buildBunInstallArgs(expectedVersion);
@@ -1016,6 +1053,7 @@ async function updateViaBun(expectedVersion: string): Promise<void> {
 	}
 }
 
+// biome-ignore lint/correctness/noUnusedVariables: disabled until omp-zh has fork-owned npm package coordinates
 async function updateViaNpm(expectedVersion: string): Promise<void> {
 	console.log(chalk.dim("Updating via npm..."));
 	const args = buildNpmInstallArgs(expectedVersion);
@@ -1027,6 +1065,7 @@ async function updateViaNpm(expectedVersion: string): Promise<void> {
 	await printVerification(expectedVersion);
 }
 
+// biome-ignore lint/correctness/noUnusedVariables: disabled until omp-zh has fork-owned npm package coordinates
 async function updateViaHomebrew(expectedVersion: string, force: boolean): Promise<void> {
 	console.log(chalk.dim("Updating Homebrew formulae..."));
 	const update = await $`brew update`.nothrow();
@@ -1044,6 +1083,7 @@ async function updateViaHomebrew(expectedVersion: string, force: boolean): Promi
 	await printVerification(expectedVersion);
 }
 
+// biome-ignore lint/correctness/noUnusedVariables: disabled until omp-zh has fork-owned npm package coordinates
 async function updateViaMise(expectedVersion: string, force: boolean): Promise<void> {
 	console.log(chalk.dim("Updating via mise..."));
 	const args = buildMiseUpgradeArgs();
@@ -1144,17 +1184,13 @@ export async function runUpdateCommand(opts: { force: boolean; check: boolean })
 	// Choose update method based on the prioritized omp binary in PATH
 	try {
 		const target = await resolveUpdateTarget();
-		if (target.method === "brew") {
-			await updateViaHomebrew(release.version, opts.force);
-		} else if (target.method === "mise") {
-			await updateViaMise(release.version, opts.force);
-		} else if (target.method === "bun") {
-			await updateViaBun(release.version);
-		} else if (target.method === "npm") {
-			await updateViaNpm(release.version);
-		} else {
-			await updateViaBinaryAt(target.path, release.version);
+		if (target.method !== "binary") {
+			throw new Error(
+				`Automatic ${target.method} updates are disabled until fork-owned package coordinates are configured. ` +
+					`Reinstall with the omp-zh GitHub installer using --binary.`,
+			);
 		}
+		await updateViaBinaryAt(target.path, release.version);
 	} catch (err) {
 		console.error(chalk.red(`Update failed: ${err}`));
 		process.exit(1);

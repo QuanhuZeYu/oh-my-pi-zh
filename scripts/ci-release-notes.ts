@@ -4,7 +4,8 @@
  * Generate aggregated release notes from per-package CHANGELOG.md files.
  *
  * Walks the version range `(latest-published-release, target]` so changelog
- * sections finalized under intervening *silent* tags (a `vX.Y.Z` tag that
+ * sections finalized under intervening *silent* fork tags (a `vX.Y.Z-zh.N`
+ * tag that
  * exists on the remote but has no GitHub Release — most often because a CI
  * concurrency-cancel killed the publish job, #2596 / #2564) are rolled into
  * the next published release body. Sections are grouped by `package.json`
@@ -15,11 +16,11 @@
  *
  * Usage:
  *   bun scripts/ci-release-notes.ts                     # writes release-notes.md
- *   bun scripts/ci-release-notes.ts v15.4.3             # explicit tag/version
- *   bun scripts/ci-release-notes.ts 15.4.3 notes.md     # custom output path
+ *   bun scripts/ci-release-notes.ts v17.2.12-zh.1             # explicit tag/version
+ *   bun scripts/ci-release-notes.ts 17.2.12-zh.1 notes.md     # custom output path
  *
  * The lower bound is resolved by `gh release list`. Set
- * `OMP_RELEASE_NOTES_FLOOR=v15.12.4` to override (empty string forces
+ * `OMP_RELEASE_NOTES_FLOOR=v17.2.11-zh.1` to override (empty string forces
  * single-version mode, matching the pre-#2596 behavior). `OMP_REPO` /
  * `GITHUB_REPOSITORY` control the queried repo.
  *
@@ -33,7 +34,8 @@ import { $, Glob } from "bun";
 import { compareVersions } from "../packages/utils/src/version";
 
 const changelogGlob = new Glob("packages/*/CHANGELOG.md");
-const REPO = process.env.OMP_REPO ?? process.env.GITHUB_REPOSITORY ?? "can1357/oh-my-pi";
+const REPO = process.env.OMP_REPO ?? process.env.GITHUB_REPOSITORY ?? "QuanhuZeYu/oh-my-pi-zh";
+const FORK_VERSION_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-zh\.(?:[1-9]\d*)$/;
 
 // Canonical ordering used by `fix-changelogs`; unknown categories sort
 // alphabetically after these.
@@ -41,14 +43,14 @@ const CATEGORY_ORDER = ["Breaking Changes", "Added", "Changed", "Fixed", "Remove
 
 export interface ChangelogVersionSpan {
 	version: string;
-	/** 0-indexed line of the `## [X.Y.Z]` heading. */
+	/** 0-indexed line of the `## [X.Y.Z-zh.N]` heading. */
 	start: number;
 	/** 0-indexed line just past the last line of this version's body (exclusive). */
 	end: number;
 }
 
 /**
- * Locate every `## [X.Y.Z]` heading in a changelog and compute the line span
+ * Locate every `## [X.Y.Z-zh.N]` heading in a changelog and compute the line span
  * up to (but not including) the next `## [` heading. `## [Unreleased]` and
  * other non-semver `## [...]` headings are ignored, but they still act as
  * span boundaries for the preceding version.
@@ -63,7 +65,7 @@ export function enumerateChangelogVersions(content: string): ChangelogVersionSpa
 		if (lines[i].startsWith("## [")) headingIdx.push(i);
 	}
 	for (const idx of headingIdx) {
-		const m = lines[idx].match(/^## \[(\d+\.\d+\.\d+)\]/);
+		const m = lines[idx].match(/^## \[((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-zh\.(?:[1-9]\d*))\]/);
 		if (!m) continue;
 		const nextIdx = headingIdx.find(j => j > idx) ?? lines.length;
 		spans.push({ version: m[1], start: idx, end: nextIdx });
@@ -114,7 +116,7 @@ export function mergePackageSection(content: string, floorExclusive: string | nu
 				bucket.push(line);
 			}
 		};
-		// Skip the `## [X.Y.Z]` heading line itself.
+		// Skip the `## [X.Y.Z-zh.N]` heading line itself.
 		for (let i = span.start + 1; i < span.end; i++) {
 			const line = lines[i];
 			const catMatch = line.match(/^### (.+?)\s*$/);
@@ -167,7 +169,9 @@ export function mergePackageSection(content: string, floorExclusive: string | nu
 
 async function loadPackageName(pkgDir: string): Promise<string> {
 	try {
-		const pkg = (await Bun.file(`${pkgDir}/package.json`).json()) as { name?: unknown };
+		const pkg = (await Bun.file(`${pkgDir}/package.json`).json()) as {
+			name?: unknown;
+		};
 		return typeof pkg.name === "string" ? pkg.name : pkgDir;
 	} catch {
 		return pkgDir;
@@ -216,10 +220,16 @@ async function resolvePublishedFloorTag(targetVersion: string): Promise<string |
 	if (!Array.isArray(raw)) {
 		throw new Error(`gh release list returned a non-array payload: ${typeof raw}`);
 	}
-	const candidates = (raw as Array<{ tagName?: unknown; isDraft?: unknown; isPrerelease?: unknown }>)
+	const candidates = (
+		raw as Array<{
+			tagName?: unknown;
+			isDraft?: unknown;
+			isPrerelease?: unknown;
+		}>
+	)
 		.filter(t => t.isDraft !== true && t.isPrerelease !== true)
 		.map(t => (typeof t.tagName === "string" ? t.tagName : ""))
-		.filter(tag => /^v\d+\.\d+\.\d+$/.test(tag))
+		.filter(tag => tag.startsWith("v") && FORK_VERSION_RE.test(tag.slice(1)))
 		.filter(tag => compareVersions(tag, targetVersion) < 0)
 		.sort((a, b) => compareVersions(b, a));
 	return candidates[0]?.replace(/^v/, "") ?? null;
@@ -232,6 +242,10 @@ async function main(): Promise<void> {
 		process.exit(1);
 	}
 	const version = tagInput.replace(/^v/, "").trim();
+	if (!FORK_VERSION_RE.test(version)) {
+		console.error(`Error: unsupported fork release version "${tagInput}". Expected X.Y.Z-zh.N.`);
+		process.exit(1);
+	}
 	const outputPath = process.argv[3] ?? "release-notes.md";
 	const floor = await resolvePublishedFloorTag(version);
 	if (floor) {

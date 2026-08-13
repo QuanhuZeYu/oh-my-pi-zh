@@ -14,6 +14,7 @@ import {
 	buildNpmInstallArgs,
 	downloadVerifiedBinary,
 	isMuslLinuxForTest,
+	parseReportedVersion,
 	parseUpdateArgs,
 	pruneBunInstallCache,
 	replaceBinaryForUpdate,
@@ -54,7 +55,11 @@ describe("update command plugin dispatch", () => {
 		const command = new Update(["-l"], TEST_CONFIG);
 		await command.run();
 
-		expect(pluginSpy).toHaveBeenCalledWith({ action: "upgrade", args: [], flags: {} });
+		expect(pluginSpy).toHaveBeenCalledWith({
+			action: "upgrade",
+			args: [],
+			flags: {},
+		});
 		expect(updateSpy).not.toHaveBeenCalled();
 	});
 
@@ -72,7 +77,23 @@ describe("update command plugin dispatch", () => {
 
 describe("parseUpdateArgs", () => {
 	it("preserves the legacy plugin update shorthand", () => {
-		expect(parseUpdateArgs(["update", "-l"])).toEqual({ force: false, check: false, plugins: true });
+		expect(parseUpdateArgs(["update", "-l"])).toEqual({
+			force: false,
+			check: false,
+			plugins: true,
+		});
+	});
+});
+
+describe("update-cli reported version parsing", () => {
+	it("preserves the complete fork release suffix", () => {
+		expect(parseReportedVersion("omp-zh/17.2.12-zh.1\n")).toBe("17.2.12-zh.1");
+	});
+
+	it("rejects upstream, truncated, and malformed version output", () => {
+		expect(parseReportedVersion("omp-zh/17.2.12")).toBeUndefined();
+		expect(parseReportedVersion("omp-zh/17.2.12-zh.0")).toBeUndefined();
+		expect(parseReportedVersion("prefix omp-zh/17.2.12-zh.1 suffix")).toBeUndefined();
 	});
 });
 
@@ -99,14 +120,14 @@ describe("update-cli libc detection", () => {
 });
 
 describe("update-cli install target detection", () => {
-	it("uses bun update when prioritized omp is inside bun global bin", () => {
-		const method = resolveUpdateMethodForTest("/Users/test/.bun/bin/omp", "/Users/test/.bun/bin");
+	it("uses bun update when prioritized omp-zh is inside bun global bin", () => {
+		const method = resolveUpdateMethodForTest("/Users/test/.bun/bin/omp-zh", "/Users/test/.bun/bin");
 
 		expect(method).toBe("bun");
 	});
 
-	it("uses npm update when prioritized omp is inside an npm global bin", () => {
-		const method = resolveUpdateMethodForTest("/Users/test/.npm-global/bin/omp", undefined, {
+	it("uses npm update when prioritized omp-zh is inside an npm global bin", () => {
+		const method = resolveUpdateMethodForTest("/Users/test/.npm-global/bin/omp-zh", undefined, {
 			npmBinDir: "/Users/test/.npm-global/bin",
 		});
 
@@ -114,7 +135,7 @@ describe("update-cli install target detection", () => {
 	});
 
 	it("uses npm update for Windows npm command shims even when no package-manager bin dirs were detected", () => {
-		const method = resolveUpdateMethodForTest("C:\\Users\\test\\AppData\\Roaming\\npm\\omp.cmd", undefined);
+		const method = resolveUpdateMethodForTest("C:\\Users\\test\\AppData\\Roaming\\npm\\omp-zh.cmd", undefined);
 
 		expect(method).toBe("npm");
 	});
@@ -124,17 +145,19 @@ describe("update-cli install target detection", () => {
 		// (~/.local), directory containment alone misclassified the standalone
 		// binary as npm-managed, so `npm install -g` failed with EEXIST refusing
 		// to overwrite the existing executable.
-		const method = resolveUpdateMethodForTest("/home/u/.local/bin/omp", undefined, {
+		const method = resolveUpdateMethodForTest("/home/u/.local/bin/omp-zh", undefined, {
 			npmBinDir: "/home/u/.local/bin",
 			ompIsRegularFile: true,
+			platform: "linux",
 		});
 
 		expect(method).toBe("binary");
 	});
 
 	it("uses binary update when a plain file in the bun global bin dir is the standalone binary", () => {
-		const method = resolveUpdateMethodForTest("/home/u/.local/bin/omp", "/home/u/.local/bin", {
+		const method = resolveUpdateMethodForTest("/home/u/.local/bin/omp-zh", "/home/u/.local/bin", {
 			ompIsRegularFile: true,
+			platform: "linux",
 		});
 
 		expect(method).toBe("binary");
@@ -148,10 +171,14 @@ describe("update-cli install target detection", () => {
 		// host running this suite; the platform gate is what is under test.
 		const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 		if (!platformDescriptor) throw new Error("process.platform descriptor missing");
-		Object.defineProperty(process, "platform", { ...platformDescriptor, value: "win32" });
+		Object.defineProperty(process, "platform", {
+			...platformDescriptor,
+			value: "win32",
+		});
 		try {
-			const method = resolveUpdateMethodForTest("C:/Users/test/.bun/bin/omp.exe", "C:/Users/test/.bun/bin", {
+			const method = resolveUpdateMethodForTest("C:/Users/test/.bun/bin/omp-zh.exe", "C:/Users/test/.bun/bin", {
 				ompIsRegularFile: true,
+				platform: "win32",
 			});
 
 			expect(method).toBe("bun");
@@ -161,7 +188,7 @@ describe("update-cli install target detection", () => {
 	});
 
 	it("still uses npm update when the npm global bin entry is a package-manager symlink, not a plain file", () => {
-		const method = resolveUpdateMethodForTest("/home/u/.local/bin/omp", undefined, {
+		const method = resolveUpdateMethodForTest("/home/u/.local/bin/omp-zh", undefined, {
 			npmBinDir: "/home/u/.local/bin",
 			ompIsRegularFile: false,
 		});
@@ -170,39 +197,42 @@ describe("update-cli install target detection", () => {
 	});
 
 	it("uses binary update when prioritized omp is outside bun global bin", () => {
-		const method = resolveUpdateMethodForTest("/Users/test/.local/bin/omp", "/Users/test/.bun/bin");
+		const method = resolveUpdateMethodForTest("/Users/test/.local/bin/omp-zh", "/Users/test/.bun/bin");
 
 		expect(method).toBe("binary");
 	});
 
 	it("uses binary update when bun global bin cannot be resolved", () => {
-		const method = resolveUpdateMethodForTest("/Users/test/.local/bin/omp", undefined);
+		const method = resolveUpdateMethodForTest("/Users/test/.local/bin/omp-zh", undefined);
 
 		expect(method).toBe("binary");
 	});
 
-	it("uses Homebrew update when prioritized omp resolves into the Homebrew formula", async () => {
-		const dir = await makeTempDir();
-		const prefix = path.join(dir, "opt", "omp");
-		const linkedBin = path.join(dir, "bin");
-		await fs.mkdir(path.join(prefix, "bin"), { recursive: true });
-		await fs.mkdir(linkedBin, { recursive: true });
-		await Bun.write(path.join(prefix, "bin", "omp"), "binary");
-		await fs.symlink(path.join(prefix, "bin", "omp"), path.join(linkedBin, "omp"));
+	it.skipIf(process.platform === "win32")(
+		"uses Homebrew update when prioritized omp-zh resolves into the Homebrew formula",
+		async () => {
+			const dir = await makeTempDir();
+			const prefix = path.join(dir, "opt", "omp-zh");
+			const linkedBin = path.join(dir, "bin");
+			await fs.mkdir(path.join(prefix, "bin"), { recursive: true });
+			await fs.mkdir(linkedBin, { recursive: true });
+			await Bun.write(path.join(prefix, "bin", "omp-zh"), "binary");
+			await fs.symlink(path.join(prefix, "bin", "omp-zh"), path.join(linkedBin, "omp-zh"));
 
-		const method = resolveUpdateMethodForTest(path.join(linkedBin, "omp"), "/Users/test/.bun/bin", {
-			homebrewPrefix: prefix,
-		});
+			const method = resolveUpdateMethodForTest(path.join(linkedBin, "omp-zh"), "/Users/test/.bun/bin", {
+				homebrewPrefix: prefix,
+			});
 
-		expect(method).toBe("brew");
-	});
+			expect(method).toBe("brew");
+		},
+	);
 
 	it("uses mise update when prioritized omp is in an active mise bin path", () => {
 		const method = resolveUpdateMethodForTest(
-			"/Users/test/.local/share/mise/installs/github-can1357-oh-my-pi/latest/bin/omp",
+			"/Users/test/.local/share/mise/installs/github-QuanhuZeYu-oh-my-pi-zh/latest/bin/omp-zh",
 			undefined,
 			{
-				miseBinDirs: ["/Users/test/.local/share/mise/installs/github-can1357-oh-my-pi/latest/bin"],
+				miseBinDirs: ["/Users/test/.local/share/mise/installs/github-QuanhuZeYu-oh-my-pi-zh/latest/bin"],
 			},
 		);
 
@@ -210,7 +240,7 @@ describe("update-cli install target detection", () => {
 	});
 
 	it("uses mise update when prioritized omp is a mise shim", () => {
-		const method = resolveUpdateMethodForTest("/Users/test/.local/share/mise/shims/omp", undefined, {
+		const method = resolveUpdateMethodForTest("/Users/test/.local/share/mise/shims/omp-zh", undefined, {
 			miseDataDir: "/Users/test/.local/share/mise",
 		});
 
@@ -220,13 +250,17 @@ describe("update-cli install target detection", () => {
 
 describe("update-cli package manager commands", () => {
 	it("targets the Homebrew tap formula and switches to reinstall for forced updates", () => {
-		expect(buildHomebrewUpdateArgs(false)).toEqual(["upgrade", "can1357/tap/omp"]);
-		expect(buildHomebrewUpdateArgs(true)).toEqual(["reinstall", "can1357/tap/omp"]);
+		expect(buildHomebrewUpdateArgs(false)).toEqual(["upgrade", "omp-zh"]);
+		expect(buildHomebrewUpdateArgs(true)).toEqual(["reinstall", "omp-zh"]);
 	});
 
 	it("targets the mise GitHub backend tool and force-reinstalls the checked version when requested", () => {
-		expect(buildMiseUpgradeArgs()).toEqual(["upgrade", "github:can1357/oh-my-pi", "--bump"]);
-		expect(buildMiseForceInstallArgs("15.10.5")).toEqual(["install", "--force", "github:can1357/oh-my-pi@15.10.5"]);
+		expect(buildMiseUpgradeArgs()).toEqual(["upgrade", "github:QuanhuZeYu/oh-my-pi-zh", "--bump"]);
+		expect(buildMiseForceInstallArgs("15.10.5")).toEqual([
+			"install",
+			"--force",
+			"github:QuanhuZeYu/oh-my-pi-zh@15.10.5",
+		]);
 	});
 
 	it("pins npm package installs to the official registry and the checked native package versions", () => {
@@ -408,8 +442,8 @@ describe("update-cli bun cache pruning", () => {
 
 describe("update-cli release binary integrity", () => {
 	const tag = "v17.1.2";
-	const binaryName = "omp-linux-x64";
-	const url = `https://github.com/can1357/oh-my-pi/releases/download/${tag}/${binaryName}`;
+	const binaryName = "omp-zh-linux-x64";
+	const url = `https://github.com/QuanhuZeYu/oh-my-pi-zh/releases/download/${tag}/${binaryName}`;
 	const content = "verified binary";
 	const digest = `sha256:${createHash("sha256").update(content).digest("hex")}`;
 
@@ -455,14 +489,19 @@ describe("update-cli release binary integrity", () => {
 		);
 		expect(() =>
 			resolveReleaseBinaryAsset(
-				{ ...releaseAsset(), assets: [releaseAsset().assets, releaseAsset().assets].flat() },
+				{
+					...releaseAsset(),
+					assets: [releaseAsset().assets, releaseAsset().assets].flat(),
+				},
 				tag,
 				binaryName,
 			),
 		).toThrow(`has 2 assets named ${binaryName}`);
 		expect(() =>
 			resolveReleaseBinaryAsset(
-				releaseAsset({ browser_download_url: "https://example.com/omp-linux-x64" }),
+				releaseAsset({
+					browser_download_url: "https://example.com/omp-linux-x64",
+				}),
 				tag,
 				binaryName,
 			),
@@ -482,7 +521,7 @@ describe("update-cli release binary integrity", () => {
 		});
 
 		expect(await Bun.file(targetPath).text()).toBe(content);
-		expect((await fs.stat(targetPath)).mode & 0o777).toBe(0o755);
+		if (process.platform !== "win32") expect((await fs.stat(targetPath)).mode & 0o777).toBe(0o755);
 	});
 
 	it("aborts the response stream as soon as it exceeds the expected size", async () => {
@@ -569,8 +608,8 @@ describe("update-cli release binary integrity", () => {
 	it("rejects an altered version-reporting executable before replacing the installed binary", async () => {
 		const dir = await makeTempDir();
 		const targetPath = path.join(dir, binaryName);
-		const installed = "#!/bin/sh\necho omp/17.0.8\n";
-		const altered = "#!/bin/sh\necho omp/17.1.2\n";
+		const installed = "#!/bin/sh\necho omp-zh/17.0.8\n";
+		const altered = "#!/bin/sh\necho omp-zh/17.1.2\n";
 		const expectedDigest = `sha256:${createHash("sha256")
 			.update("x".repeat(Buffer.byteLength(altered)))
 			.digest("hex")}`;
@@ -606,7 +645,7 @@ describe("update-cli release binary integrity", () => {
 			).rejects.toThrow("digest mismatch");
 			expect(metadataAuthorizations).toEqual(["Bearer test-token"]);
 			expect(await Bun.file(targetPath).text()).toBe(installed);
-			expect((await fs.stat(targetPath)).mode & 0o777).toBe(0o755);
+			if (process.platform !== "win32") expect((await fs.stat(targetPath)).mode & 0o777).toBe(0o755);
 			expect(await Bun.file(`${targetPath}.new`).exists()).toBe(false);
 		} finally {
 			if (previousGitHubToken === undefined) delete Bun.env.GITHUB_TOKEN;
@@ -647,7 +686,7 @@ describe("update-cli binary replacement", () => {
 				expectedVersion: "15.1.8",
 				verifyInstalledVersion: async () => ({ ok: false, path: targetPath }),
 			}),
-		).rejects.toThrow("restored previous omp binary");
+		).rejects.toThrow("restored previous omp-zh binary");
 
 		expect(await Bun.file(targetPath).text()).toBe("old binary");
 		expect(await Bun.file(tempPath).exists()).toBe(false);
@@ -667,7 +706,11 @@ describe("update-cli binary replacement", () => {
 			tempPath,
 			backupPath,
 			expectedVersion: "15.1.8",
-			verifyInstalledVersion: async () => ({ ok: true, actual: "15.1.8", path: targetPath }),
+			verifyInstalledVersion: async () => ({
+				ok: true,
+				actual: "15.1.8",
+				path: targetPath,
+			}),
 		});
 
 		expect(await Bun.file(targetPath).text()).toBe("new binary");
@@ -703,7 +746,11 @@ describe("update-cli binary replacement on locked backups", () => {
 				tempPath,
 				backupPath,
 				expectedVersion: "15.1.8",
-				verifyInstalledVersion: async () => ({ ok: true, actual: "15.1.8", path: targetPath }),
+				verifyInstalledVersion: async () => ({
+					ok: true,
+					actual: "15.1.8",
+					path: targetPath,
+				}),
 			});
 			expect(result.ok).toBe(true);
 		} finally {

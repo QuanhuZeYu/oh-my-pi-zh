@@ -29,12 +29,17 @@ for arg in "$@"; do
 	esac
 done
 DIR="${DIR:-${OMP_SIGNING_DIR:-$HOME/omp-signing}}"
-REPO="${OMP_REPO:-can1357/oh-my-pi}"
+REPO="${OMP_REPO:-QuanhuZeYu/oh-my-pi-zh}"
+UPSTREAM_REPO="can1357/oh-my-pi"
 
 die() {
 	echo "ci-macos-upload-secrets: $1" >&2
 	exit 1
 }
+
+REPO_NORMALIZED="$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+[[ "$REPO_NORMALIZED" != "$UPSTREAM_REPO" ]] \
+	|| die "refusing to upload fork signing secrets to upstream repository: $REPO"
 
 [[ -d "$DIR" ]] || die "directory not found: $DIR"
 
